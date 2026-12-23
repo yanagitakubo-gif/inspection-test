@@ -50,6 +50,10 @@ export async function entryText(z: ZipReader, name: string): Promise<string | nu
 // ---------- 書き出し ----------
 export interface Sink { write(chunk: Uint8Array | Blob): Promise<void>; close(): Promise<Blob | null>; }
 /** OPFSのファイルへ書く(なければメモリ上のBlob) */
+/** 書き出し用の一時ファイル(前回の書き出しのZIP)をまとめて消す */
+export async function clearOut(): Promise<void> {
+  try { const root = await navigator.storage.getDirectory(); await root.removeEntry('out', { recursive: true }); } catch { /* ないときは何もしない */ }
+}
 export async function makeSink(name: string): Promise<Sink> {
   try {
     const root = await navigator.storage.getDirectory();

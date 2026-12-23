@@ -47,6 +47,13 @@ export function SaveBadge() {
   return <span class={'save ' + (saveError ? 'ng' : '')} title={saveError || ''}>{saveError ? '保存エラー' : lastSavedAt ? '保存済み' : ''}</span>;
 }
 
+// 判定の意味(ボタンに一緒に出す)
+export const JUDGE_INFO: { v: 'A' | 'B' | 'C' | 'D'; label: string; desc: string }[] = [
+  { v: 'A', label: 'A', desc: '問題なし' },
+  { v: 'B', label: 'B', desc: '軽微な対応' },
+  { v: 'C', label: 'C', desc: '精密調査' },
+  { v: 'D', label: 'D', desc: '補修・改善' },
+];
 export const JUDGE_OPTS = [
   { v: 'A' as const, label: 'A', cls: 'jA' }, { v: 'B' as const, label: 'B', cls: 'jB' },
   { v: 'C' as const, label: 'C', cls: 'jC' }, { v: 'D' as const, label: 'D', cls: 'jD' },
@@ -66,4 +73,28 @@ export function useMemoVersion<T>(fn: () => T, deps: unknown[]) { return useMemo
 
 export function Progress({ text, i, n }: { text: string; i?: number; n?: number }) {
   return <div class="progress"><div>{text}{n ? ` ${i}/${n}` : ''}</div>{n ? <div class="bar"><div style={{ width: `${(100 * (i ?? 0)) / n}%` }} /></div> : null}</div>;
+}
+
+// ---------- お知らせ(画面の下に数秒出る) ----------
+type ToastItem = { id: number; text: string; kind: 'ok' | 'warn' };
+let toasts: ToastItem[] = []; let tid = 0; const tsubs = new Set<() => void>();
+export function toast(text: string, kind: 'ok' | 'warn' = 'ok') {
+  const t = { id: ++tid, text, kind }; toasts = [...toasts, t]; tsubs.forEach(f => f());
+  setTimeout(() => { toasts = toasts.filter(x => x.id !== t.id); tsubs.forEach(f => f()); }, kind === 'warn' ? 6000 : 3000);
+}
+export function Toasts() {
+  const [, set] = useState(0);
+  useEffect(() => { const f = () => set(v => v + 1); tsubs.add(f); return () => { tsubs.delete(f); }; }, []);
+  return <div class="toasts">{toasts.map(t => <div class={'toast ' + t.kind}>{t.text}</div>)}</div>;
+}
+
+// ---------- 端末 ----------
+export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
+export function timeAgo(iso?: string): string {
+  if (!iso) return '';
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  if (m < 1) return 'たった今'; if (m < 60) return `${m}分前`;
+  const h = Math.round(m / 60); if (h < 24) return `${h}時間前`;
+  return `${Math.round(h / 24)}日前`;
 }

@@ -7,6 +7,7 @@ import type { Judgment } from '../model';
 import type { Sheet, Workbook } from '../xlsx/workbook';
 import { controlTemplates, readControls, writeControls, type ControlInfo, type ControlSpec } from '../xlsx/controls';
 import { numToCol, parseRange } from '../xlsx/ref';
+import { safeSheetName } from './sheetname';
 
 export interface Record14 {
   /** 写真番号(例 F1-1) */
@@ -83,11 +84,15 @@ export function splitToWidth(text: string, widthChars: number, sz: number): stri
 
 export function fillForm14(wb: Workbook, sections: Section14[], opts: { protoSheet?: string } = {}): Form14Warning[] {
   const warnings: Form14Warning[] = [];
+  if (!sections.some(s => s.records.length)) throw new Error('1-4に載せる写真がありません');
   const tplSheets = wb.sheetNames().filter(n => n.startsWith('1-4'));
   if (!tplSheets.length) throw new Error('様式に1-4のシートがありません');
-  const protoName = opts.protoSheet ?? tplSheets[0];
+  const srcProto = opts.protoSheet ?? tplSheets[0];
   // ほかの1-4シートは先に消す(古い写真ごと)
-  for (const n of tplSheets) if (n !== protoName) wb.deleteSheet(n);
+  for (const n of tplSheets) if (n !== srcProto) wb.deleteSheet(n);
+  // ひな形は仮の名前にしておく(今回作るシートと同じ名前だと複製できないため)
+  const protoName = safeSheetName('ひな形1-4', wb.sheetNames());
+  wb.renameSheet(srcProto, protoName);
   const proto = wb.sheet(protoName);
   const ctrls = readControls(proto);
   const layout = detectLayout14(proto, ctrls);
@@ -117,8 +122,9 @@ export function fillForm14(wb: Workbook, sections: Section14[], opts: { protoShe
   let last = protoName;
   for (const sec of sections) {
     if (!sec.records.length) continue;
-    const sheetName = `${SHEET_PREFIX_14} (${sec.name})`.slice(0, 31);
-    if (sheetName.length < `${SHEET_PREFIX_14} (${sec.name})`.length) warnings.push({ sheet: sheetName, message: 'シート名が31文字を超えるため切り詰めました' });
+    const want = `${SHEET_PREFIX_14} (${sec.name})`;
+    const sheetName = safeSheetName(want, wb.sheetNames());
+    if (sheetName !== want) warnings.push({ sheet: sheetName, message: `シート名を「${want}」から変えました(使えない文字・長さ・重複のため)` });
     const s = wb.cloneSheet(protoName, sheetName, last);
     last = sheetName;
     if (layout.facilityCell) s.setValue(layout.facilityCell, `施設名称：${sec.facility}`);

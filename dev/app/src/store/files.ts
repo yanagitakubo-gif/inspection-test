@@ -67,5 +67,36 @@ export async function fileUrl(path: string): Promise<string | null> {
 }
 export function forgetUrl(path: string) { const u = urlCache.get(path); if (u) { URL.revokeObjectURL(u); urlCache.delete(path); } }
 
+/** 保存できる状態か(小さいファイルを書いて読み戻す) */
+export async function storageHealth(): Promise<boolean> {
+  try {
+    const data = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+    await putFile('health/check.bin', data);
+    const b = await getFile('health/check.bin');
+    const ok = !!b && b.size === 8 && new Uint8Array(await b.arrayBuffer())[7] === 8;
+    await delFile('health/check.bin');
+    return ok;
+  } catch { return false; }
+}
 export async function persist(): Promise<boolean> { try { return (await navigator.storage.persisted()) || (await navigator.storage.persist()); } catch { return false; } }
 export async function usage(): Promise<{ usage: number; quota: number } | null> { try { const e = await navigator.storage.estimate(); return { usage: e.usage ?? 0, quota: e.quota ?? 0 }; } catch { return null; } }
+
+/** prefix の下のファイル一覧(パスと大きさ) */
+export async function listFiles(prefix: string): Promise<{ path: string; size: number }[]> {
+  const r = await root();
+  const out: { path: string; size: number }[] = [];
+  if (!r) {
+    for (const k of await idbFileKeys()) if (String(k).startsWith(prefix + '/')) { const b = await idbFileGet(String(k)); out.push({ path: String(k), size: b?.size ?? 0 }); }
+    return out;
+  }
+  let d: FileSystemDirectoryHandle = r;
+  for (const p of prefix.split('/').filter(Boolean)) { try { d = await d.getDirectoryHandle(p); } catch { return out; } }
+  const walk = async (dir: FileSystemDirectoryHandle, base: string) => {
+    for await (const [n, h] of (dir as any).entries() as AsyncIterable<[string, FileSystemHandle]>) {
+      if (h.kind === 'directory') await walk(h as FileSystemDirectoryHandle, `${base}/${n}`);
+      else { const f = await (h as FileSystemFileHandle).getFile(); out.push({ path: `${base}/${n}`, size: f.size }); }
+    }
+  };
+  await walk(d, prefix);
+  return out;
+}

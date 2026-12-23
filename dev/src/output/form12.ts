@@ -169,10 +169,8 @@ function fillSheet12(s: Sheet, project: Project, b: Building, master: ItemMaster
     const hdr = L.sec7Header ?? 0;
     const r7 = first ?? hdr + 1;
     if (!first) s.shiftRows(r7, 1, hdr);
-    s.unmergeWithin(`C${r7}:H${r7}`);
     s.setValue(`B${r7}`, '7'); s.setValue(`C${r7}`, 'その他特記事項');
     for (const c of [4, 5, 6, 7]) s.setValue(ref(c, r7), null);
-    s.merge(`C${r7}:E${r7}`);
     L = detectLayout12(s);
   }
 

@@ -40,6 +40,8 @@ export interface AppProject {
   prevStatus: Record<string, PrevStatus>;
   createdAt: string;
   updatedAt: string;
+  /** 最後にPCへ渡すファイルを作った日時 */
+  lastExportAt?: string;
 }
 export interface ProjectSummary { id: string; name: string; year: string; updatedAt: string; }
 

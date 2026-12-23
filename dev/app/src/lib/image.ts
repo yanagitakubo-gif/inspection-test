@@ -17,7 +17,7 @@ function draw(src: CanvasImageSource, w: number, h: number, white = false): HTML
 
 /** 写真1枚から ZIP用・Excel用・一覧用 の3種類を作る */
 export async function photoVariants(blob: Blob) {
-  const bmp = await createImageBitmap(blob);
+  const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
   const ow = bmp.width, oh = bmp.height;
   const [zw, zh] = fit(ow, oh, ZIP_SIDE);
   const c1 = draw(bmp, zw, zh); bmp.close();
@@ -30,7 +30,7 @@ export async function photoVariants(blob: Blob) {
 
 /** 画像を長辺 side に縮めて JPEG にする(図面・報告書用) */
 export async function resizeJpeg(src: Blob | CanvasImageSource, side: number, q: number, white = false): Promise<{ blob: Blob; width: number; height: number }> {
-  const bmp = src instanceof Blob ? await createImageBitmap(src) : src;
+  const bmp = src instanceof Blob ? await createImageBitmap(src, { imageOrientation: 'from-image' }) : src;
   const w0 = (bmp as any).width as number, h0 = (bmp as any).height as number;
   const [w, h] = fit(w0, h0, side);
   const c = draw(bmp, w, h, white);

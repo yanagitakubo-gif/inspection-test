@@ -4,6 +4,7 @@
 
 import type { Sheet, Workbook } from '../xlsx/workbook';
 import { colToNum, numToCol } from '../xlsx/ref';
+import { safeSheetName } from './sheetname';
 
 export interface Pin13 {
   /** 表示番号(建物・階ごとに1から) */
@@ -57,21 +58,23 @@ export function detectLayout13(s: Sheet, wb: Workbook): Layout13 {
   return {
     pageH, lastCol: colToNum(lastCol || 'AC'),
     facilityCell, floorCell, titleCell, legendFirst: legendHead + 1, legendLast: pageH - 2, colNo, colPart, colText,
-    box: { c1: 11, c2: 26, r1: legendHead, r2: pageH - 5 },
+    // 図面の枠: 凡例の右(L列)から右端の対照表の手前(Z列)まで、凡例の見出しの行から下端の少し上まで
+    box: { c1: 11, c2: 26, r1: legendHead - 1, r2: pageH - 4 },
   };
 }
 
 export function fillForm13(wb: Workbook, sections: Section13[], opts: { protoSheet?: string; pinDiameterPx?: number } = {}): Form13Warning[] {
   const warnings: Form13Warning[] = [];
+  if (!sections.some(s => s.pages.length)) throw new Error('1-3に載せる階(図面か記録のある階)がありません');
   const tpl = wb.sheetNames().filter(n => n.startsWith('1-3'));
   if (!tpl.length) throw new Error('様式に1-3のシートがありません');
-  const protoName = opts.protoSheet ?? tpl[0];
+  const srcProto = opts.protoSheet ?? tpl[0];
+  const L = detectLayout13(wb.sheet(srcProto), wb);
+  for (const n of tpl) if (n !== srcProto) wb.deleteSheet(n);
+  // ひな形は仮の名前にしておく(今回作るシートと同じ名前だと複製できないため)
+  const protoName = safeSheetName('ひな形1-3', wb.sheetNames());
+  wb.renameSheet(srcProto, protoName);
   const proto = wb.sheet(protoName);
-  const L = detectLayout13(proto, wb);
-  // 1ページ目に図があれば、その範囲を図面の枠にする
-  const pics = proto.anchors().filter(a => a.kind === 'pic' && a.from[1] < L.pageH && a.to);
-  if (pics.length === 1) { const a = pics[0]; L.box = { c1: a.from[0], c2: a.to![0], r1: a.from[1], r2: a.to![1] }; }
-  for (const n of tpl) if (n !== protoName) wb.deleteSheet(n);
   // ひな形を1ページだけにして中身を消す
   proto.removeAnchorsWhere(() => true);
   const max = proto.maxRow(); if (max > L.pageH) proto.shiftRows(L.pageH + 1, -(max - L.pageH));
@@ -91,7 +94,9 @@ export function fillForm13(wb: Workbook, sections: Section13[], opts: { protoShe
       return chunks.map((pins, k) => ({ ...p, title: k ? `${p.title}(続き)` : p.title, legend: pins, allPins: p.pins, first: k === 0 }));
     });
     if (!pages.length) continue;
-    const sheetName = `1-3調査結果図 (${sec.name})`.slice(0, 31);
+    const want = `1-3調査結果図 (${sec.name})`;
+    const sheetName = safeSheetName(want, wb.sheetNames());
+    if (sheetName !== want) warnings.push({ sheet: sheetName, message: `シート名を「${want}」から変えました(使えない文字・長さ・重複のため)` });
     const s = wb.cloneSheet(protoName, sheetName, last); last = sheetName;
     if (L.facilityCell) s.setValue(L.facilityCell, `施設名称：${sec.facility}`);
     for (let i = 1; i < pages.length; i++) s.copyRows(1, L.pageH, i * L.pageH + 1);

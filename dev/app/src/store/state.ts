@@ -11,6 +11,7 @@ const subs = new Set<() => void>();
 let saveTimer: number | null = null;
 let saving: Promise<void> | null = null;
 export let lastSavedAt = '';
+let lastBackupAt = 0;
 export let saveError = '';
 
 const now = () => new Date().toISOString();
@@ -61,10 +62,10 @@ export async function deleteProject(id: string) {
 }
 
 /** データを変える。fn の中で project を直接書き換える */
-export function mutate(fn: (p: AppProject) => void) {
+export function mutate(fn: (p: AppProject) => void, opts: { touch?: boolean } = {}) {
   if (!project) return;
   fn(project);
-  project.updatedAt = now();
+  if (opts.touch !== false) project.updatedAt = now();
   notify();
   scheduleSave();
 }
@@ -78,9 +79,12 @@ export async function saveNow(): Promise<void> {
   const p = project;
   const run = async () => {
     try {
-      // ひとつ前の版も残す(万一の書き損じに備えて)
-      const old = await kvGet<AppProject>('project:' + p.id);
-      if (old) await kvSet('project:' + p.id + ':prev', old);
+      // ひとつ前の版も残す(万一の書き損じに備えて)。重いので5分に1回だけ
+      if (Date.now() - lastBackupAt > 5 * 60 * 1000) {
+        const old = await kvGet<AppProject>('project:' + p.id);
+        if (old) await kvSet('project:' + p.id + ':prev', old);
+        lastBackupAt = Date.now();
+      }
       await kvSet('project:' + p.id, p);
       await saveIndex();
       lastSavedAt = now(); saveError = '';

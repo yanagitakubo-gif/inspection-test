@@ -96,13 +96,14 @@ export class Workbook {
 
   save(): Uint8Array {
     for (const p of this.dirty) this.files.set(p, strToU8(this.serialize(this.docs.get(p)!)));
-    const out: Record<string, Uint8Array> = {};
+    const out: Record<string, Uint8Array | [Uint8Array, { level: 0 | 6 }]> = {};
     // [Content_Types].xml を先頭に、元の順番を保つ
     const names = this.order.filter(n => this.files.has(n));
     for (const n of this.files.keys()) if (!names.includes(n)) names.push(n);
     names.sort((a, b) => (a === '[Content_Types].xml' ? -1 : b === '[Content_Types].xml' ? 1 : 0));
-    for (const n of names) out[n] = this.files.get(n)!;
-    return zipSync(out, { level: 6 });
+    // 写真など圧縮済みのものは圧縮し直さない(時間がかかるだけで小さくならない)
+    for (const n of names) out[n] = /\.(jpe?g|png|gif|wdp|emf|wmf|bin)$/i.test(n) ? [this.files.get(n)!, { level: 0 }] : this.files.get(n)!;
+    return zipSync(out as any, { level: 6 });
   }
 
   private serialize(doc: Document): string {

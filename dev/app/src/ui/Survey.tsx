@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from 'preact/hooks';
 import { Header, go, goQ, Img, Badge, Seg, useQuery, Modal, MEASURE_BY_JUDGE } from './common';
-import { getPrevious, mutate, useStore, useVersion, uid } from '../store/state';
-import { assignDisplayNumbers } from '../../../src/numbering';
+import { getPrevious, mutate, useStore, useVersion } from '../store/state';
+import { assignDisplayNumbers, assignPhotoNumbers } from '../../../src/numbering';
+import { newFinding as createFinding } from '../lib/findings';
 import { ITEM_MASTER } from '../../../src/master';
 import type { AppFinding, PrevPhoto, PrevStatus } from '../types';
 import { prevFile, prevFor } from '../lib/previous';
@@ -50,6 +51,7 @@ export function FloorView({ buildingId, floorId }: { buildingId: string; floorId
   const [bigPrev, setBigPrev] = useState<PrevPhoto | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const disp = useMemo(() => assignDisplayNumbers(p.findings), [v]);
+  const labels = useMemo(() => new Map(assignPhotoNumbers(p.buildings, p.findings, p.photos).map(x => [x.photoId, x.label])), [v]);
   if (!b || !f) return <div class="page"><Header title="見つかりません" back={() => go('survey')} /></div>;
   const findings = p.findings.filter(x => x.buildingId === b.id && (b.isExterior || x.floorId === f.id)).sort((x, y) => (disp.get(x.id) ?? 0) - (disp.get(y.id) ?? 0));
   const prevBuilding = b.isExterior ? (p.buildings.find(x => !x.isExterior)?.name ?? '') : b.name;
@@ -57,17 +59,7 @@ export function FloorView({ buildingId, floorId }: { buildingId: string; floorId
   const shownPrev = prevOnlyOpen ? prevList.filter(x => (p.prevStatus[x.id] ?? '未確認') === '未確認') : prevList;
   const moving = moveId ? p.findings.find(x => x.id === moveId) : null;
 
-  const newFinding = (init: Partial<AppFinding> = {}): string => {
-    const id = uid(); const t = new Date().toISOString();
-    mutate(pr => {
-      const seq = Math.max(0, ...pr.findings.filter(x => x.buildingId === b.id && x.floorId === f.id).map(x => x.seq)) + 1;
-      // 項目の初期値は直前に作った記録と同じにする(同じ項目を続けて記録することが多いため)
-      const lastF = [...pr.findings].sort((a, c) => a.createdAt.localeCompare(c.createdAt)).pop();
-      const code = lastF ? lastF.itemCode : '建4-(24)';
-      pr.findings.push({ id, buildingId: b.id, floorId: f.id, itemCode: code, customItemName: code === null ? lastF?.customItemName : undefined, part: lastF?.part ?? '', judgment: 'B', situation: '', measure: MEASURE_BY_JUDGE.B, planYM: '', kizonFutekikaku: false, photoIds: [], seq, location: '', createdAt: t, updatedAt: t, ...init });
-    });
-    return id;
-  };
+  const newFinding = (init: Partial<AppFinding> = {}): string => createFinding(b.id, f.id, init);
   const onPlanTap = (e: MouseEvent) => {
     if (!adding && !moving) return;
     const r = wrapRef.current!.getBoundingClientRect();
@@ -89,10 +81,11 @@ export function FloorView({ buildingId, floorId }: { buildingId: string; floorId
     </>} />
     <div class={'floor-body' + (showPrev ? ' with-prev' : '')}>
       <div class="floor-main">
-        {moving && <div class="banner">図面をタップして「{disp.get(moving.id)}」の位置を決めてください <button class="ghost" onClick={() => go('edit', moving.id)}>やめる</button></div>}
+        {moving && <div class="banner">図面の上で、記録 {disp.get(moving.id)} の場所をタップしてください <button class="ghost" onClick={() => go('edit', moving.id)}>やめる</button></div>}
+        {adding && <div class="banner">図面の上で、記録したい場所をタップしてください <button class="ghost" onClick={() => setAdding(false)}>やめる</button></div>}
         <div class="toolbar">
-          {f.plan && <button class={adding ? 'on' : ''} onClick={() => setAdding(!adding)}>{adding ? '図面をタップ…(やめる)' : '＋ 図面に記録を追加'}</button>}
-          <button class="sec" onClick={() => go('edit', newFinding())}>＋ 位置なしで追加</button>
+          {f.plan && !adding && !moving && <button onClick={() => setAdding(true)}>＋ 図面に記録を追加</button>}
+          {!adding && !moving && <button class={f.plan ? 'sec' : ''} onClick={() => go('edit', newFinding())}>＋ {f.plan ? '位置なしで追加' : '記録を追加'}</button>}
           {f.plan && <span class="zoom"><button class="ghost" onClick={() => setZoom(Math.max(1, zoom - 0.5))}>−</button>{Math.round(zoom * 100)}%<button class="ghost" onClick={() => setZoom(Math.min(4, zoom + 0.5))}>＋</button></span>}
         </div>
         {f.plan ? <div class="plan-scroll">
@@ -107,11 +100,12 @@ export function FloorView({ buildingId, floorId }: { buildingId: string; floorId
             return <button class="list-row" onClick={() => go('edit', x.id)}>
               <span class="no">{disp.get(x.id)}</span>
               {ph ? <Img path={ph.files.thumb} class="thumb" /> : <span class="thumb none">写真なし</span>}
-              <span class="body"><span><Badge j={x.judgment} /> <b>{x.itemCode ?? '7'}</b> {itemName(x.itemCode, x.customItemName)} {x.part && <span class="tag">{x.part}</span>} {!x.pin && f.plan && <span class="tag warn">位置未設定</span>}</span>
-                <span class="sub">{x.location} {x.situation}</span></span>
+              <span class="body"><span><Badge j={x.judgment} /> <b>{x.itemCode ?? '7'}</b> {itemName(x.itemCode, x.customItemName)} {x.part && <span class="tag">{x.part}</span>} {!x.pin && f.plan && <span class="tag warn">位置未設定</span>} {!x.photoIds.length && <span class="tag warn">写真なし</span>} {x.prevId && <span class="tag">前回から</span>}</span>
+                <span class="sub">{x.location} {x.situation}</span>
+                {x.photoIds.length > 0 && <span class="lbl-photo">写真 {x.photoIds.map(id => labels.get(id)).filter(Boolean).join('、')}</span>}</span>
             </button>;
           })}
-          {!findings.length && <p class="hint">まだ記録がありません。</p>}
+          {!findings.length && <p class="hint">{f.plan ? 'まだ記録がありません。「＋ 図面に記録を追加」を押してから、図面の場所をタップすると記録を始められます。' : 'まだ記録がありません。「＋ 記録を追加」から始めます。'}</p>}
         </div>
       </div>
       {showPrev && <aside class="prev-panel">

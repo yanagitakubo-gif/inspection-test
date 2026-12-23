@@ -1,6 +1,6 @@
-import { useState } from 'preact/hooks';
-import { Header, go, Img, Modal, Progress } from './common';
-import { mutate, useStore, uid, projDir } from '../store/state';
+import { useEffect, useState } from 'preact/hooks';
+import { Header, go, Img, Modal, Progress, toast } from './common';
+import { getPrevious, mutate, useStore, uid, projDir } from '../store/state';
 import { putFile } from '../store/files';
 import { defaultFloorSymbol, defaultInitial } from '../../../src/numbering';
 import type { AppBuilding, AppFloor } from '../types';
@@ -43,9 +43,9 @@ export function Settings() {
   });
   const insp = [0, 1, 2].map(i => p.inspectors[i] ?? { name: '', affiliation: '', qualification: '', role: i ? 'その他' : '代表' });
   const setInsp = (i: number, k: 'name' | 'affiliation' | 'qualification', v: string) => mutate(pr => {
-    while (pr.inspectors.length <= i) pr.inspectors.push({ name: '', affiliation: '', qualification: '', role: pr.inspectors.length ? 'その他' : '代表' });
+    while (pr.inspectors.length < 3) pr.inspectors.push({ name: '', affiliation: '', qualification: '', role: pr.inspectors.length ? 'その他' : '代表' });
     pr.inspectors[i][k] = v; pr.inspectors[i].role = i ? 'その他' : '代表';
-    pr.inspectors = pr.inspectors.filter((x, j) => j === 0 || x.name || x.affiliation || x.qualification);
+    // 空の行も残す(入力中に行が詰まって、別の行に入ってしまうのを防ぐ)。報告書では空の行を除く
   });
   return <div class="page">
     <Header title="設定" back={() => go('')} />
@@ -59,6 +59,7 @@ export function Settings() {
       </section>
       <section class="card">
         <h3>調査員(代表1人+その他2人まで)</h3>
+        <p class="sub">使わない行は空のままで大丈夫です。</p>
         <table class="form">
           <tr><th></th><th>氏名</th><th>所属又は勤務先</th><th>資格</th></tr>
           {insp.map((x, i) => <tr><td>{i ? 'その他' : '代表'}</td>
@@ -75,13 +76,27 @@ export function Settings() {
           <button class="sec" disabled={p.buildings.some(b => b.isExterior)} onClick={() => addBuilding(true)}>外構を追加</button>
         </div>
       </section>
-      {p.buildings.map(b => <BuildingCard b={b} onPlan={f => setPlanFor({ b, f })} />)}
+      {!p.buildings.length && <p class="hint">まず建物を追加します(例 本庁舎)。敷地・塀・擁壁などは「外構を追加」で別枠になります。</p>}
+      {p.buildings.map(b => <BuildingCard b={b} first={b.id === p.buildings.find(x => !x.isExterior)?.id} onPlan={f => setPlanFor({ b, f })} />)}
+      {p.buildings.some(b => b.floors.length) && <section class="card next-step">
+        <h3>次にすること</h3>
+        <div class="row">
+          <button class="big" onClick={() => go('survey')}>調査を始める ›</button>
+          {!getPrevious() && <button class="sec" onClick={() => go('data')}>前回の指摘を取り込む</button>}
+        </div>
+        <p class="hint">図面はあとからでも設定できます。図面がない階は、位置なしで記録できます。</p>
+      </section>}
     </main>
-    {planFor && <PlanDialog b={planFor.b} f={planFor.f} onClose={() => setPlanFor(null)} />}
+    {planFor && <PlanDialog key={planFor.f.id} b={planFor.b} f={planFor.f} next={nextFloorOf(planFor.b, planFor.f)} onNext={nf => setPlanFor({ b: planFor.b, f: nf })} onClose={() => setPlanFor(null)} />}
   </div>;
 }
 
-function BuildingCard({ b, onPlan }: { b: AppBuilding; onPlan: (f: AppFloor) => void }) {
+function nextFloorOf(b: AppBuilding, f: AppFloor): AppFloor | undefined {
+  const list = [...b.floors].sort((x, y) => x.order - y.order);
+  return list[list.findIndex(x => x.id === f.id) + 1];
+}
+
+function BuildingCard({ b, first, onPlan }: { b: AppBuilding; first: boolean; onPlan: (f: AppFloor) => void }) {
   const p = useStore()!;
   const [bulk, setBulk] = useState('');
   const upd = (fn: (x: AppBuilding) => void) => mutate(pr => { const x = pr.buildings.find(y => y.id === b.id); if (x) fn(x); });
@@ -105,7 +120,12 @@ function BuildingCard({ b, onPlan }: { b: AppBuilding; onPlan: (f: AppFloor) => 
       {!b.isExterior && !p.findings.some(f => f.buildingId === b.id) && <button class="danger small" onClick={() => { if (confirm(`${b.name} を削除しますか?`)) mutate(pr => { pr.buildings = pr.buildings.filter(x => x.id !== b.id); }); }}>削除</button>}
     </div>
     <div class="grid4">
-      {!b.isExterior && <label>建物名<input value={b.name} onInput={(e: any) => upd(x => { x.name = e.currentTarget.value; })} /></label>}
+      {!b.isExterior && <label>建物名<input value={b.name} onInput={(e: any) => upd(x => {
+        const nv = e.currentTarget.value;
+        // 頭文字を自動のままにしていたら、名前に合わせて変える(最初の建物は頭文字なしのまま)
+        if (!(first && x.initial === '') && x.initial === defaultInitial(x.name, false)) x.initial = defaultInitial(nv, false);
+        x.name = nv;
+      })} /></label>}
       <label>写真番号の頭文字<input value={b.initial} onInput={(e: any) => upd(x => { x.initial = e.currentTarget.value; })} placeholder="なし" /></label>
       {!b.isExterior && <label>点検 開始日<input type="date" value={b.inspectionStart ?? ''} onInput={(e: any) => upd(x => { x.inspectionStart = e.currentTarget.value || undefined; })} /></label>}
       {!b.isExterior && <label>点検 終了日<input type="date" value={b.inspectionEnd ?? ''} onInput={(e: any) => upd(x => { x.inspectionEnd = e.currentTarget.value || undefined; })} /></label>}
@@ -117,52 +137,68 @@ function BuildingCard({ b, onPlan }: { b: AppBuilding; onPlan: (f: AppFloor) => 
     <table class="floors">
       <tr><th>階</th><th>写真番号の階記号</th><th>図面</th><th>記録</th><th></th></tr>
       {floors.map(f => <tr>
-        <td><input value={f.name} disabled={b.isExterior} onInput={(e: any) => upd(x => { const y = x.floors.find(z => z.id === f.id)!; y.name = e.currentTarget.value; })} /></td>
+        <td><input value={f.name} disabled={b.isExterior} onInput={(e: any) => upd(x => { const y = x.floors.find(z => z.id === f.id)!; const nv = e.currentTarget.value; if (y.symbol === defaultFloorSymbol(y.name)) y.symbol = defaultFloorSymbol(nv); y.name = nv; })} /></td>
         <td><input value={f.symbol} style={{ width: '6em' }} onInput={(e: any) => upd(x => { const y = x.floors.find(z => z.id === f.id)!; y.symbol = e.currentTarget.value; })} />
           <span class="sub"> 例 {b.initial}{f.symbol}-1</span></td>
         <td>{f.plan ? <button class="ghost plan-thumb" onClick={() => onPlan(f)}><Img path={f.plan.file} /></button> : <button class="sec small" onClick={() => onPlan(f)}>図面を設定</button>}</td>
         <td>{count(f.id)}件</td>
         <td class="nowrap">{!b.isExterior && <><button class="ghost small" onClick={() => move(f, -1)}>↑</button><button class="ghost small" onClick={() => move(f, 1)}>↓</button>
-          {!count(f.id) && <button class="ghost small" onClick={() => upd(x => { x.floors = x.floors.filter(z => z.id !== f.id); })}>×</button>}</>}</td>
+          {!count(f.id) && <button class="ghost small" aria-label="階を削除" onClick={() => { if (!f.plan || confirm(`${f.name} を削除しますか?(図面も外れます)`)) upd(x => { x.floors = x.floors.filter(z => z.id !== f.id); }); }}>×</button>}</>}</td>
       </tr>)}
     </table>
   </section>;
 }
 
-let lastPdf: { file: File; doc: Awaited<ReturnType<typeof openPdf>> } | null = null;
+let lastPdf: { file: File; doc: Awaited<ReturnType<typeof openPdf>>; page: number } | null = null;
 
-function PlanDialog({ b, f, onClose }: { b: AppBuilding; f: AppFloor; onClose: () => void }) {
+function startPage(f: AppFloor): number {
+  if (!lastPdf) return 1;
+  const m = f.plan?.source ? /^(.*) p\.(\d+)$/.exec(f.plan.source) : null;
+  if (m && m[1] === lastPdf.file.name) return Math.min(+m[2], lastPdf.doc.numPages);
+  return Math.min(lastPdf.page + 1, lastPdf.doc.numPages); // 前に使ったページの次
+}
+
+function PlanDialog({ b, f, next, onNext, onClose }: { b: AppBuilding; f: AppFloor; next?: AppFloor; onNext: (nf: AppFloor) => void; onClose: () => void }) {
   const [pdf, setPdf] = useState(lastPdf);
-  const [page, setPage] = useState(1);
-  const [preview, setPreview] = useState<{ url: string; blob: Blob; width: number; height: number } | null>(null);
+  const [page, setPage] = useState(() => startPage(f));
+  const [preview, setPreview] = useState<{ url: string; blob: Blob; width: number; height: number; fromPdf: boolean } | null>(null);
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const showPage = async (doc = pdf?.doc, n = page) => {
     if (!doc) return; setBusy('図面を描いています…'); setErr('');
-    try { const r = await renderPage(doc, n); setPreview({ url: URL.createObjectURL(r.blob), ...r }); } catch (e: any) { setErr(String(e?.message ?? e)); }
+    try { const r = await renderPage(doc, n); setPreview({ url: URL.createObjectURL(r.blob), ...r, fromPdf: true }); } catch (e: any) { setErr(String(e?.message ?? e)); }
     setBusy('');
   };
+  useEffect(() => { if (pdf) void showPage(pdf.doc, page); }, []);
   const onFile = async (file: File) => {
     setErr(''); setPreview(null);
     if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
       setBusy('PDFを開いています…');
-      try { const doc = await openPdf(file); lastPdf = { file, doc }; setPdf(lastPdf); setPage(1); await showPage(doc, 1); } catch (e: any) { setErr('PDFを開けませんでした: ' + (e?.message ?? e)); setBusy(''); }
+      try { const doc = await openPdf(file); lastPdf = { file, doc, page: 1 }; setPdf(lastPdf); setPage(1); await showPage(doc, 1); } catch (e: any) { setErr('PDFを開けませんでした: ' + (e?.message ?? e)); setBusy(''); }
     } else {
       setBusy('画像を読み込んでいます…');
-      try { const r = await resizeJpeg(file, PLAN_SIDE, PLAN_Q, true); setPreview({ url: URL.createObjectURL(r.blob), ...r }); } catch (e: any) { setErr(String(e?.message ?? e)); }
+      try { const r = await resizeJpeg(file, PLAN_SIDE, PLAN_Q, true); setPreview({ url: URL.createObjectURL(r.blob), ...r, fromPdf: false }); } catch (e: any) { setErr('画像を読み込めませんでした: ' + (e?.message ?? e)); }
       setBusy('');
     }
   };
-  const save = async () => {
+  const save = async (goNext: boolean) => {
     if (!preview) return;
-    const path = `${projDir()}/plans/${f.id}-${Date.now()}.jpg`;
-    await putFile(path, preview.blob);
-    mutate(pr => { const x = pr.buildings.find(y => y.id === b.id)?.floors.find(z => z.id === f.id); if (x) x.plan = { file: path, width: preview.width, height: preview.height, source: pdf ? `${pdf.file.name} p.${page}` : 'image' }; });
-    onClose();
+    setBusy('保存しています…');
+    try {
+      const path = `${projDir()}/plans/${f.id}-${Date.now()}.jpg`;
+      await putFile(path, preview.blob);
+      const fromPdf = !!pdf && preview.fromPdf;
+      mutate(pr => { const x = pr.buildings.find(y => y.id === b.id)?.floors.find(z => z.id === f.id); if (x) x.plan = { file: path, width: preview.width, height: preview.height, source: fromPdf ? `${pdf!.file.name} p.${page}` : 'image' }; });
+      if (fromPdf && lastPdf) lastPdf.page = page;
+      toast(`${b.isExterior ? '外構' : `${b.name} ${f.name}`} の図面を設定しました`);
+    } catch (e: any) { setErr('保存できませんでした: ' + (e?.message ?? e)); setBusy(''); return; }
+    setBusy('');
+    if (goNext && next) onNext(next); else onClose();
   };
-  return <Modal title={`図面: ${b.name} ${f.name}`} onClose={onClose} wide>
+  return <Modal title={`図面: ${b.isExterior ? '外構' : `${b.name} ${f.name}`}`} onClose={onClose} wide>
+    {!pdf && !preview && !busy && <p class="hint">図面のPDFか画像(写真・スクリーンショット)を選びます。PDFは、この階のページを選んでから「この図面にする」を押します。</p>}
     <div class="row">
-      <label class="btn">PDFか画像を選ぶ<input type="file" accept="application/pdf,image/*" onChange={(e: any) => { const x = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (x) void onFile(x); }} /></label>
+      <label class="btn">{pdf ? '別のファイルを選ぶ' : 'PDFか画像を選ぶ'}<input type="file" accept="application/pdf,image/*" onChange={(e: any) => { const x = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (x) void onFile(x); }} /></label>
       {pdf && <>
         <span>{pdf.file.name}(全{pdf.doc.numPages}ページ)</span>
         <button class="ghost" disabled={page <= 1} onClick={() => { const n = page - 1; setPage(n); void showPage(pdf.doc, n); }}>‹</button>
@@ -173,9 +209,11 @@ function PlanDialog({ b, f, onClose }: { b: AppBuilding; f: AppFloor; onClose: (
     {busy && <Progress text={busy} />}
     {err && <p class="ng">{err}</p>}
     {preview && <div class="plan-preview"><img src={preview.url} /></div>}
-    <div class="row end">
+    <div class="row end sticky">
       {f.plan && <button class="danger" onClick={() => { if (confirm('図面を外しますか?(記録のピンの位置は残ります)')) { mutate(pr => { const x = pr.buildings.find(y => y.id === b.id)?.floors.find(z => z.id === f.id); if (x) delete x.plan; }); onClose(); } }}>図面を外す</button>}
-      <button disabled={!preview} onClick={save}>この図面にする</button>
+      <span style={{ flex: 1 }} />
+      <button disabled={!preview || !!busy} class={next ? 'sec' : ''} onClick={() => void save(false)}>この図面にする</button>
+      {next && <button disabled={!preview || !!busy} onClick={() => void save(true)}>この図面にして、次の {next.name} へ ›</button>}
     </div>
   </Modal>;
 }

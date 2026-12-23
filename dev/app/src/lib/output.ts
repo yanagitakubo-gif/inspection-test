@@ -12,6 +12,20 @@ import { resizeJpeg } from './image';
 
 export const checkProject = (p: AppProject): Issue[] => preOutputCheck(p, ITEM_MASTER);
 
+/** 報告書用に整える: 空の調査員の行(代表以外)を除く */
+export function normalizeForOutput(p: AppProject): AppProject {
+  const q = structuredClone(p);
+  q.inspectors = q.inspectors.filter((x, i) => i === 0 || x.role === '代表' || x.name.trim() || x.affiliation.trim() || x.qualification.trim());
+  return q;
+}
+
+/** 1-4を分けるときの組(外構は最初の建物と同じ組) */
+export function buildingGroups14(p: AppProject): { name: string; ids: string[] }[] {
+  const main = mainBuilding(p);
+  const ext = p.buildings.filter(b => b.isExterior).map(b => b.id);
+  return p.buildings.filter(b => !b.isExterior).map(b => ({ name: b.name, ids: b.id === main?.id ? [b.id, ...ext] : [b.id] }));
+}
+
 async function loadTemplate(f: File) { return Workbook.load(new Uint8Array(await f.arrayBuffer())); }
 const xlsxBlob = (u8: Uint8Array) => new Blob([u8 as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 
@@ -48,7 +62,7 @@ export async function makeForm13(d: LoadedData, tpl: File, onProgress?: (msg: st
   return { blob: xlsxBlob(wb.save()), warnings: warnings.map(w => `${w.sheet}: ${w.message}`) };
 }
 
-export async function makeForm14(d: LoadedData, tpl: File, opts: { photoSide?: number; includeA?: boolean } = {}, onProgress?: (msg: string, i: number, n: number) => void) {
+export async function makeForm14(d: LoadedData, tpl: File, opts: { photoSide?: number; includeA?: boolean; buildingIds?: string[] } = {}, onProgress?: (msg: string, i: number, n: number) => void) {
   const p = d.project; const side = opts.photoSide ?? 800;
   const numbered = assignPhotoNumbers(p.buildings, p.findings, p.photos);
   const fById = new Map(p.findings.map(f => [f.id, f]));
@@ -56,7 +70,8 @@ export async function makeForm14(d: LoadedData, tpl: File, opts: { photoSide?: n
   const secMap = new Map<string, Section14>();
   const order: string[] = [];
   let i = 0;
-  const target = numbered.filter(n => { const f = fById.get(n.findingId); return f && (opts.includeA || f.judgment !== 'A' || f.itemCode === null); });
+  const only = opts.buildingIds ? new Set(opts.buildingIds) : null;
+  const target = numbered.filter(n => { const f = fById.get(n.findingId); return f && (!only || only.has(n.buildingId)) && (opts.includeA || f.judgment !== 'A' || f.itemCode === null); });
   for (const n of target) {
     const f = fById.get(n.findingId)!; const b = p.buildings.find(x => x.id === n.buildingId)!;
     const fl = b.floors.find(x => x.id === n.floorId);
