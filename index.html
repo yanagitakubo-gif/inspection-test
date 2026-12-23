@@ -1,43 +1,569 @@
-<!doctype html>
-<html lang="ja"><head><meta charset="utf-8">
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="調査検証"><meta name="theme-color" content="#1f4e8c">
-<link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icons/icon-180.png">
-<title>調査アプリ 第0段階 実機検証</title>  <script type="module" crossorigin src="./assets/index-DSgV_cOG.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-C2QcKBU1.css">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="第0段階v2">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<title>定期報告ツール 第0段階 v2</title>
+<style>
+  :root { --fg:#1d1d1f; --mut:#6e6e73; --bg:#f5f5f7; --card:#fff; --acc:#0a66c2; --ng:#c62828; --ok:#2e7d32; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif; color:var(--fg); background:var(--bg); padding:16px; padding-bottom:40px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--mut); font-size:13px; margin-bottom:16px; }
+  .card { background:var(--card); border-radius:12px; padding:14px 16px; margin-bottom:12px; box-shadow:0 1px 2px rgba(0,0,0,.06); }
+  .card h2 { font-size:15px; margin:0 0 10px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  button, label.btn { font-size:15px; padding:11px 16px; border-radius:10px; border:0; background:var(--acc); color:#fff; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+  button.sec { background:#e8e8ed; color:var(--fg); }
+  button.danger { background:#fdecea; color:var(--ng); }
+  button:disabled, label.btn.disabled { opacity:.4; pointer-events:none; }
+  select { font-size:15px; padding:9px; border-radius:8px; }
+  input[type=file] { display:none; }
+  table { border-collapse:collapse; width:100%; font-size:14px; }
+  td { padding:4px 6px; border-bottom:1px solid #eee; }
+  td.n { text-align:right; font-variant-numeric:tabular-nums; }
+  #progress { font-size:14px; color:var(--mut); min-height:20px; margin-top:8px; }
+  #bar { height:6px; background:#e8e8ed; border-radius:3px; overflow:hidden; margin-top:6px; }
+  #bar > div { height:100%; width:0; background:var(--acc); transition:width .2s; }
+  #log { font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; white-space:pre-wrap; max-height:340px; overflow:auto; background:#fafafa; border-radius:8px; padding:8px; }
+  .ng { color:var(--ng); } .okc { color:var(--ok); }
+  #parts button { margin:4px 4px 0 0; }
+  .hint { font-size:13px; color:var(--mut); margin-top:6px; }
+</style>
 </head>
 <body>
-<header><h1>調査アプリ 第0段階 実機検証</h1>
-<div class="chips"><span id="chip-net" class="chip">…</span><span id="chip-home" class="chip off">ホーム画面起動</span><span id="chip-persist" class="chip off">永続化</span></div>
-<p id="busy" class="busy-text"></p></header>
-<main>
-<section><h2>1. 端末の診断</h2><dl id="diag"></dl>
-<div class="btns"><button id="btnDiag">再診断</button><button id="btnPersist">保存の永続化を要求</button></div></section>
+<h1>定期報告ツール 第0段階 v2(写真・ZIP検証)</h1>
+<div class="sub" id="ver">v2.0 — 写真は取り込み時に縮小版を作り、ZIPには縮小版だけを入れます</div>
 
-<section><h2>2. 写真の保存テスト</h2>
-<p class="note">元写真を変換せず保存し、再読込して照合します。500枚相当で、強制終了や再起動の後も残るかを確認します。</p>
-<div class="btns">
-<label class="btn">カメラで撮影<input id="fileCam" type="file" accept="image/*" capture="environment" hidden></label>
-<label class="btn">写真を選ぶ(複数)<input id="fileLib" type="file" accept="image/*,.heic,.heif" multiple hidden></label></div>
-<div class="gen"><label>枚数 <input id="genN" type="number" value="100" min="1" inputmode="numeric"></label><label>1枚のサイズ(MB) <input id="genMB" type="number" value="4" min="1" inputmode="numeric"></label><button id="btnGen">テスト写真を生成</button></div>
-<div class="btns"><button id="btnVerify">全件検証</button><button id="btnThumbs">サムネイル表示</button><button id="btnClear" class="danger">全削除</button></div>
-<p id="counts" class="stat"></p><p id="usage" class="stat"></p><div id="thumbs" class="thumbs"></div></section>
+<div class="card">
+  <h2>1. 写真を入れる</h2>
+  <div class="row">
+    <label class="btn" id="lblPick">写真を取り込む<input type="file" id="pick" accept="image/*" multiple></label>
+    <select id="genCount"><option>10</option><option selected>100</option><option>500</option><option>1000</option></select>
+    <button class="sec" id="btnGen">テスト写真を作る(4032×3024)</button>
+  </div>
+  <div class="hint">同じ写真を2回取り込んだ場合は自動で飛ばします。</div>
+</div>
 
-<section><h2>3. 図面(PDF)とピン</h2>
-<p class="note">A3のPDFを選び、解像度と拡大を変えてもピンの位置がずれないか、全ページを描画しても落ちないかを確認します。</p>
-<div class="btns"><label class="btn">PDFを選ぶ<input id="filePdf" type="file" accept="application/pdf" hidden></label>
-<label>ページ <select id="pageSel"></select></label>
-<label>解像度 <select id="quality"><option value="1600">低(幅1600px)</option><option value="2400" selected>中(幅2400px)</option><option value="3600">高(幅3600px)</option><option value="5000">最高(幅5000px)</option></select></label>
-<label>表示倍率 <select id="zoom"><option value="1">全体</option><option value="2">2倍</option><option value="3">3倍</option><option value="4">4倍</option></select></label></div>
-<div class="btns"><button id="btnPinMode">ピン追加</button><button id="btnPinClear">このページのピンを消す</button><button id="btnStress">全ページ描画テスト</button></div>
-<p id="pinInfo" class="stat"></p>
-<div id="pdfscroll"><div id="pdfwrap"><canvas id="cv"></canvas><div id="pins"></div></div></div></section>
+<div class="card">
+  <h2>2. 保存状況</h2>
+  <table id="stats"></table>
+  <div class="row" style="margin-top:10px">
+    <button class="sec" id="btnVerify">全件検証(読み直して照合)</button>
+  </div>
+</div>
 
-<section><h2>4. ZIPの書き出しと検証</h2>
-<p class="note">保存した写真をZIPにして「ファイル」アプリ経由でOneDriveに保存できるか、容量が大きくても完走するかを確認します。</p>
-<div class="btns"><button id="btnZip">ZIPを作成</button><button id="btnShare">共有シートで保存</button><button id="btnDl">ダウンロード</button><button id="btnZipVerify">ZIPを検証</button></div></section>
+<div class="card">
+  <h2>3. ZIPを作って保存する</h2>
+  <div class="row">
+    <span>1本の上限</span>
+    <select id="limit"><option value="500">500MB</option><option value="1000" selected>1GB</option><option value="1500">1.5GB</option></select>
+    <button id="btnZip">ZIPを作る</button>
+    <button class="sec" id="btnZipVerify">ZIPを検証</button>
+  </div>
+  <div id="parts"></div>
+  <div class="hint">「共有」→「"ファイル"に保存」で外付けSSDやiCloud Driveに保存できます。</div>
+</div>
 
-<section><h2>5. 結果ログ</h2><pre id="log"></pre><div class="btns"><button id="btnCopy">ログと診断をコピー</button></div></section>
-</main>
-</body></html>
+<div class="card">
+  <div id="progress">待機中</div>
+  <div id="bar"><div></div></div>
+</div>
+
+<div class="card">
+  <h2>ログ</h2>
+  <div class="row" style="margin-bottom:8px">
+    <button class="sec" id="btnCopy">ログをコピー</button>
+    <button class="danger" id="btnClear">データを全部消す</button>
+  </div>
+  <div id="log"></div>
+</div>
+
+<div class="card">
+  <h2>端末情報</h2>
+  <table id="env"></table>
+</div>
+
+<script>
+'use strict';
+// ===== 設定 =====
+const ZIP_SIDE = 2500, ZIP_Q = 0.85;   // ZIP用(報告書の元データ)
+const XL_SIDE = 1280, XL_Q = 0.80;     // Excel貼り付け用
+const LEDGER = 'ledger.json';
+const MB = 1024 * 1024;
+
+// ===== ログ =====
+const logEl = document.getElementById('log');
+const logLines = [];
+function ts() { const d = new Date(); return d.toTimeString().slice(0, 8); }
+function log(msg, ng) {
+  const line = `[${ts()}] ${ng ? '✖ ' : ''}${msg}`;
+  logLines.push(line);
+  const div = document.createElement('div');
+  div.textContent = line; if (ng) div.className = 'ng';
+  logEl.appendChild(div); logEl.scrollTop = logEl.scrollHeight;
+}
+const fmtMB = b => (b / MB).toFixed(1) + 'MB';
+const sec = ms => (ms / 1000).toFixed(1) + '秒';
+
+// ===== 進捗 =====
+const progEl = document.getElementById('progress'), barEl = document.querySelector('#bar > div');
+let jobStart = 0;
+function progress(label, done, total) {
+  let s = `${label} ${done}/${total}`;
+  if (done > 0 && total > 0) {
+    const el = performance.now() - jobStart, eta = el / done * (total - done);
+    s += ` 経過${sec(el)} 残り約${sec(eta)}`;
+  }
+  progEl.textContent = s;
+  barEl.style.width = total ? (100 * done / total).toFixed(1) + '%' : '0';
+}
+
+// ===== 異常終了の検出 =====
+const RUN_KEY = 'stage0v2_running';
+function safeLS(fn) { try { return fn(); } catch (e) { return null; } }
+function markRunning(task) { safeLS(() => localStorage.setItem(RUN_KEY, JSON.stringify({ task, at: new Date().toLocaleString('ja-JP') }))); }
+function markIdle() { markRunning('画面表示中'); }
+addEventListener('pagehide', () => { if (!busy) safeLS(() => localStorage.removeItem(RUN_KEY)); });
+addEventListener('pageshow', () => { if (!busy) markIdle(); });
+// バックグラウンドに回ったあとOSに終了されるのは異常終了として扱わない(処理中を除く)
+document.addEventListener('visibilitychange', () => {
+  if (busy) return;
+  if (document.visibilityState === 'hidden') safeLS(() => localStorage.removeItem(RUN_KEY)); else markIdle();
+});
+
+// ===== OPFS =====
+let root, dOrig, dZip, dXl, dOut;
+async function initFS() {
+  root = await navigator.storage.getDirectory();
+  dOrig = await root.getDirectoryHandle('orig', { create: true });
+  dZip = await root.getDirectoryHandle('zipv', { create: true });
+  dXl = await root.getDirectoryHandle('xlv', { create: true });
+  dOut = await root.getDirectoryHandle('out', { create: true });
+}
+async function writeFile(dir, name, data) {
+  const fh = await dir.getFileHandle(name, { create: true });
+  const w = await fh.createWritable();
+  await w.write(data); await w.close();
+  return fh;
+}
+async function readFile(dir, name) { return (await dir.getFileHandle(name)).getFile(); }
+
+// ===== 台帳 =====
+let ledger = [];
+async function loadLedger() {
+  try { ledger = JSON.parse(await (await readFile(root, LEDGER)).text()); } catch (e) { ledger = []; }
+}
+async function saveLedger() { await writeFile(root, LEDGER, JSON.stringify(ledger)); }
+
+// ===== ハッシュ・CRC =====
+async function sha256(buf) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
+  let s = ''; for (const b of h) s += b.toString(16).padStart(2, '0'); return s;
+}
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+
+// ===== 縮小 =====
+function canvasToBlob(c, q) { return new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('JPEG変換に失敗')), 'image/jpeg', q)); }
+function scaled(w, h, side) { const s = Math.min(1, side / Math.max(w, h)); return [Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))]; }
+async function makeVariants(blob) {
+  const bmp = await createImageBitmap(blob);
+  const ow = bmp.width, oh = bmp.height;
+  const [zw, zh] = scaled(ow, oh, ZIP_SIDE);
+  const c1 = document.createElement('canvas'); c1.width = zw; c1.height = zh;
+  const x1 = c1.getContext('2d'); x1.imageSmoothingQuality = 'high'; x1.drawImage(bmp, 0, 0, zw, zh);
+  bmp.close();
+  const zipBlob = await canvasToBlob(c1, ZIP_Q);
+  const [xw, xh] = scaled(zw, zh, XL_SIDE);
+  const c2 = document.createElement('canvas'); c2.width = xw; c2.height = xh;
+  const x2 = c2.getContext('2d'); x2.imageSmoothingQuality = 'high'; x2.drawImage(c1, 0, 0, xw, xh);
+  const xlBlob = await canvasToBlob(c2, XL_Q);
+  c1.width = c1.height = c2.width = c2.height = 0; // メモリ解放
+  return { ow, oh, zw, zh, xw, xh, zipBlob, xlBlob };
+}
+
+// ===== 1枚の取り込み =====
+let seqNo = 0;
+function nextId() { seqNo = Math.max(seqNo, ...ledger.map(e => e.no), 0) + 1; return seqNo; }
+async function importOne(file, shaSet) {
+  const ext = (file.name.match(/\.[A-Za-z0-9]+$/) || ['.jpg'])[0].toLowerCase();
+  const origBuf = await file.arrayBuffer();
+  const origSha = await sha256(origBuf);
+  if (shaSet.has(origSha)) return { dup: true };
+  const v = await makeVariants(file);
+  const no = nextId(), id = String(no).padStart(4, '0');
+  const zipBuf = new Uint8Array(await v.zipBlob.arrayBuffer());
+  const xlBuf = await v.xlBlob.arrayBuffer();
+  await writeFile(dOrig, id + ext, origBuf);
+  await writeFile(dZip, id + '.jpg', zipBuf);
+  await writeFile(dXl, id + '.jpg', xlBuf);
+  const e = {
+    no, id, name: file.name, type: file.type, ext,
+    orig: { size: origBuf.byteLength, sha: origSha, w: v.ow, h: v.oh },
+    zip: { size: zipBuf.byteLength, sha: await sha256(zipBuf), crc: crc32(zipBuf), w: v.zw, h: v.zh },
+    xl: { size: xlBuf.byteLength, sha: await sha256(xlBuf), w: v.xw, h: v.xh },
+    at: new Date().toISOString()
+  };
+  ledger.push(e); shaSet.add(origSha);
+  return { dup: false, e };
+}
+
+// ===== ジョブ実行 =====
+let busy = false, wakeLock = null;
+const jobButtons = () => document.querySelectorAll('button, label.btn');
+async function runJob(name, fn) {
+  if (busy) return; busy = true;
+  jobButtons().forEach(b => { if (b.id !== 'btnCopy') { b.tagName === 'LABEL' ? b.classList.add('disabled') : b.disabled = true; } });
+  try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { }
+  markRunning(name);
+  log(`${name} 開始`); jobStart = performance.now();
+  try { await fn(); log(`${name} 完了 (${sec(performance.now() - jobStart)})`); }
+  catch (e) { log(`${name} 失敗: ${e && e.name ? e.name + ': ' : ''}${e && e.message ? e.message : e}`, true); console.error(e); }
+  finally {
+    markIdle();
+    try { wakeLock && await wakeLock.release(); } catch (e) { } wakeLock = null;
+    busy = false;
+    jobButtons().forEach(b => { b.tagName === 'LABEL' ? b.classList.remove('disabled') : b.disabled = false; });
+    await renderStats();
+  }
+}
+
+async function importFiles(files, label) {
+  const shaSet = new Set(ledger.map(e => e.orig.sha));
+  let ok = 0, dup = 0, ng = 0, inBytes = 0, zipBytes = 0, xlBytes = 0;
+  for (let i = 0; i < files.length; i++) {
+    progress(label, i, files.length);
+    try {
+      const r = await importOne(files[i], shaSet);
+      if (r.dup) { dup++; log(`重複のため飛ばしました: ${files[i].name}`); }
+      else { ok++; inBytes += r.e.orig.size; zipBytes += r.e.zip.size; xlBytes += r.e.xl.size; }
+    } catch (e) { ng++; log(`取り込み失敗: ${files[i].name} — ${e.message || e}`, true); }
+    if ((i + 1) % 10 === 0) await saveLedger();
+  }
+  await saveLedger();
+  progress(label, files.length, files.length);
+  const t = performance.now() - jobStart;
+  log(`取り込み ${ok}枚 / 重複 ${dup} / 失敗 ${ng} / 1枚平均 ${ok ? (t / ok).toFixed(0) : '-'}ms`);
+  if (ok) log(`元 ${fmtMB(inBytes)} → ZIP用 ${fmtMB(zipBytes)}(平均${fmtMB(zipBytes / ok)}) / Excel用 ${fmtMB(xlBytes)}(平均${fmtMB(xlBytes / ok)})`);
+}
+
+// ===== テスト写真の生成(4032×3024、iPadのカメラ相当) =====
+async function genTestPhoto(i) {
+  const W = 4032, H = 3024;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, `hsl(${(i * 37) % 360},40%,70%)`); g.addColorStop(1, `hsl(${(i * 37 + 120) % 360},35%,35%)`);
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  for (let k = 0; k < 40; k++) {
+    x.fillStyle = `hsla(${(i * 13 + k * 29) % 360},50%,${30 + (k * 7) % 50}%,.5)`;
+    x.fillRect((k * 397 + i * 101) % W, (k * 211 + i * 53) % H, 200 + (k * 61) % 900, 150 + (k * 43) % 700);
+  }
+  // 実写真に近い容量にするための細かいノイズ
+  const T = 256, nd = x.createImageData(T, T);
+  let s = (i + 1) * 2654435761 >>> 0;
+  for (let p = 0; p < nd.data.length; p += 4) { s = (s * 1664525 + 1013904223) >>> 0; const v = s >>> 24; nd.data[p] = nd.data[p + 1] = nd.data[p + 2] = v; nd.data[p + 3] = 40; }
+  const tile = document.createElement('canvas'); tile.width = tile.height = T; tile.getContext('2d').putImageData(nd, 0, 0);
+  x.fillStyle = x.createPattern(tile, 'repeat'); x.fillRect(0, 0, W, H);
+  x.fillStyle = '#fff'; x.font = 'bold 240px sans-serif'; x.fillText(`TEST ${String(i).padStart(4, '0')}`, 160, 400);
+  const b = await canvasToBlob(c, 0.9);
+  c.width = c.height = 0;
+  return new File([b], `test-${String(i).padStart(4, '0')}.jpg`, { type: 'image/jpeg' });
+}
+
+// ===== 全件検証 =====
+async function verifyAll() {
+  let ng = 0, n = 0;
+  const known = { orig: new Set(), zipv: new Set(), xlv: new Set() };
+  for (let i = 0; i < ledger.length; i++) {
+    const e = ledger[i]; progress('検証', i, ledger.length);
+    for (const [dir, nm, meta, key] of [[dOrig, e.id + e.ext, e.orig, 'orig'], [dZip, e.id + '.jpg', e.zip, 'zipv'], [dXl, e.id + '.jpg', e.xl, 'xlv']]) {
+      known[key].add(nm); n++;
+      try {
+        const buf = await (await readFile(dir, nm)).arrayBuffer();
+        if (buf.byteLength !== meta.size || await sha256(buf) !== meta.sha) { ng++; log(`不一致: ${key}/${nm}`, true); }
+      } catch (err) { ng++; log(`欠落: ${key}/${nm}`, true); }
+    }
+  }
+  let extra = 0;
+  for (const [dir, key] of [[dOrig, 'orig'], [dZip, 'zipv'], [dXl, 'xlv']]) {
+    for await (const [nm] of dir.entries()) if (!known[key].has(nm)) { extra++; log(`台帳にないファイル: ${key}/${nm}`, true); }
+  }
+  progress('検証', ledger.length, ledger.length);
+  log(`検証 ${n}ファイル(${ledger.length}枚×3種) / 不一致・欠落 ${ng}件 / 台帳にないファイル ${extra}件`, ng + extra > 0);
+}
+
+// ===== ZIP(無圧縮・分割) =====
+function dosTime(d) { return ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xFFFF; }
+function dosDate(d) { return (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF; }
+const enc = new TextEncoder();
+function localHeader(nameBytes, crc, size, t, dt) {
+  const b = new Uint8Array(30 + nameBytes.length), v = new DataView(b.buffer);
+  v.setUint32(0, 0x04034b50, true); v.setUint16(4, 20, true); v.setUint16(6, 0x0800, true); v.setUint16(8, 0, true);
+  v.setUint16(10, t, true); v.setUint16(12, dt, true); v.setUint32(14, crc, true); v.setUint32(18, size, true); v.setUint32(22, size, true);
+  v.setUint16(26, nameBytes.length, true); v.setUint16(28, 0, true); b.set(nameBytes, 30); return b;
+}
+function centralHeader(nameBytes, crc, size, t, dt, offset) {
+  const b = new Uint8Array(46 + nameBytes.length), v = new DataView(b.buffer);
+  v.setUint32(0, 0x02014b50, true); v.setUint16(4, 20, true); v.setUint16(6, 20, true); v.setUint16(8, 0x0800, true); v.setUint16(10, 0, true);
+  v.setUint16(12, t, true); v.setUint16(14, dt, true); v.setUint32(16, crc, true); v.setUint32(20, size, true); v.setUint32(24, size, true);
+  v.setUint16(28, nameBytes.length, true); v.setUint32(42, offset, true); b.set(nameBytes, 46); return b;
+}
+function eocd(count, cdSize, cdOffset) {
+  const b = new Uint8Array(22), v = new DataView(b.buffer);
+  v.setUint32(0, 0x06054b50, true); v.setUint16(8, count, true); v.setUint16(10, count, true);
+  v.setUint32(12, cdSize, true); v.setUint32(16, cdOffset, true); return b;
+}
+
+let lastParts = []; // {name, file, entries}
+async function makeZip() {
+  if (!ledger.length) throw new Error('写真がありません');
+  const limit = Number(document.getElementById('limit').value) * 1000 * 1000;
+  // 旧ZIPを削除
+  for await (const [nm] of dOut.entries()) await dOut.removeEntry(nm);
+  // 分割を先に決める
+  const sorted = [...ledger].sort((a, b) => a.no - b.no);
+  const parts = []; let cur = [], curSize = 64 * 1024;
+  for (const e of sorted) {
+    const add = e.zip.size + 2 * (46 + 40);
+    if (cur.length && curSize + add > limit) { parts.push(cur); cur = []; curSize = 64 * 1024; }
+    cur.push(e); curSize += add;
+  }
+  if (cur.length) parts.push(cur);
+  const stamp = new Date(), tag = stamp.toISOString().slice(0, 16).replace(/[-:T]/g, '').replace(/^(\d{8})/, '$1-');
+  const t = dosTime(stamp), dt = dosDate(stamp);
+  lastParts = [];
+  let done = 0, totalBytes = 0;
+  for (let p = 0; p < parts.length; p++) {
+    const name = `stage0_${tag}_${p + 1}of${parts.length}.zip`;
+    const fh = await dOut.getFileHandle(name, { create: true });
+    const w = await fh.createWritable();
+    let offset = 0; const cds = [];
+    const manifest = { format: 'stage0v2', createdAt: stamp.toISOString(), part: p + 1, parts: parts.length, files: [] };
+    for (const e of parts[p]) {
+      progress('ZIP作成', done, ledger.length);
+      const nameBytes = enc.encode(`photos/${e.id}.jpg`);
+      const lh = localHeader(nameBytes, e.zip.crc, e.zip.size, t, dt);
+      await w.write(lh);
+      await w.write(await readFile(dZip, e.id + '.jpg'));
+      cds.push(centralHeader(nameBytes, e.zip.crc, e.zip.size, t, dt, offset));
+      offset += lh.length + e.zip.size;
+      manifest.files.push({ path: `photos/${e.id}.jpg`, original: e.name, size: e.zip.size, sha256: e.zip.sha, w: e.zip.w, h: e.zip.h, origSha256: e.orig.sha });
+      done++;
+    }
+    const mBytes = enc.encode(JSON.stringify(manifest, null, 1));
+    const mName = enc.encode('manifest.json'), mCrc = crc32(mBytes);
+    const mlh = localHeader(mName, mCrc, mBytes.length, t, dt);
+    await w.write(mlh); await w.write(mBytes);
+    cds.push(centralHeader(mName, mCrc, mBytes.length, t, dt, offset));
+    offset += mlh.length + mBytes.length;
+    let cdSize = 0; for (const c of cds) { await w.write(c); cdSize += c.length; }
+    await w.write(eocd(cds.length, cdSize, offset));
+    await w.close();
+    const file = await fh.getFile();
+    totalBytes += file.size;
+    lastParts.push({ name, file, count: parts[p].length });
+    log(`ZIP ${p + 1}/${parts.length}: ${name} ${parts[p].length}枚 ${fmtMB(file.size)}`);
+  }
+  progress('ZIP作成', ledger.length, ledger.length);
+  log(`ZIP合計 ${parts.length}本 / ${ledger.length}枚 / ${fmtMB(totalBytes)}`);
+  renderParts();
+}
+
+async function refreshParts() {
+  lastParts = [];
+  const names = [];
+  for await (const [nm, h] of dOut.entries()) if (nm.endsWith('.zip')) names.push([nm, h]);
+  names.sort((a, b) => a[0].localeCompare(b[0]));
+  for (const [nm, h] of names) lastParts.push({ name: nm, file: await h.getFile(), count: null });
+  renderParts();
+}
+
+function renderParts() {
+  const el = document.getElementById('parts'); el.innerHTML = '';
+  if (!lastParts.length) return;
+  const head = document.createElement('div'); head.className = 'hint'; head.textContent = '作成済みのZIP:'; el.appendChild(head);
+  for (const part of lastParts) {
+    const row = document.createElement('div'); row.className = 'row';
+    const lab = document.createElement('span'); lab.textContent = `${part.name}(${fmtMB(part.file.size)})`;
+    const bs = document.createElement('button'); bs.textContent = '共有シートで保存';
+    bs.onclick = () => shareFile(part); // ユーザー操作の中で直接呼ぶ
+    const bd = document.createElement('button'); bd.className = 'sec'; bd.textContent = 'ダウンロード';
+    bd.onclick = () => downloadFile(part);
+    row.append(lab, bs, bd); el.appendChild(row);
+  }
+}
+
+function shareFile(part) {
+  const f = new File([part.file], part.name, { type: 'application/zip' });
+  if (!navigator.canShare || !navigator.canShare({ files: [f] })) { log('この端末では共有シートでファイルを渡せません', true); return; }
+  log(`共有シート 開始: ${part.name} ${fmtMB(f.size)}`);
+  navigator.share({ files: [f], title: part.name })
+    .then(() => log(`共有シート 完了: ${part.name}`))
+    .catch(e => log(`共有シート ${e.name === 'AbortError' ? '中止/失敗' : '失敗'}: ${e.name} ${e.message}`, true));
+}
+function downloadFile(part) {
+  const url = URL.createObjectURL(part.file);
+  const a = document.createElement('a'); a.href = url; a.download = part.name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  log(`ダウンロードを開始: ${part.name} ${fmtMB(part.file.size)}(実際に保存されたかは「ファイル」アプリで確認)`);
+}
+
+// ===== ZIP検証(ZIPを読み直して各ファイルのSHA-256を照合) =====
+async function verifyZip() {
+  await refreshParts();
+  if (!lastParts.length) throw new Error('ZIPがありません');
+  let total = 0, ng = 0, idx = 0;
+  const allCount = ledger.length;
+  for (const part of lastParts) {
+    const f = part.file;
+    const tail = new DataView(await f.slice(f.size - 22).arrayBuffer());
+    if (tail.getUint32(0, true) !== 0x06054b50) throw new Error(`${part.name}: ZIPの終端が見つかりません`);
+    const count = tail.getUint16(10, true), cdSize = tail.getUint32(12, true), cdOff = tail.getUint32(16, true);
+    const cd = new DataView(await f.slice(cdOff, cdOff + cdSize).arrayBuffer());
+    const entries = []; let p = 0;
+    for (let k = 0; k < count; k++) {
+      if (cd.getUint32(p, true) !== 0x02014b50) throw new Error(`${part.name}: 目次が壊れています`);
+      const size = cd.getUint32(p + 20, true), nl = cd.getUint16(p + 28, true), el = cd.getUint16(p + 30, true), cl = cd.getUint16(p + 32, true), off = cd.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(new Uint8Array(cd.buffer, p + 46, nl));
+      entries.push({ name, size, off }); p += 46 + nl + el + cl;
+    }
+    const dataOf = async en => {
+      const lh = new DataView(await f.slice(en.off, en.off + 30).arrayBuffer());
+      if (lh.getUint32(0, true) !== 0x04034b50) throw new Error(`${en.name}: ヘッダー不正`);
+      const start = en.off + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
+      return f.slice(start, start + en.size).arrayBuffer();
+    };
+    const me = entries.find(e => e.name === 'manifest.json');
+    if (!me) throw new Error(`${part.name}: manifest.jsonがありません`);
+    const manifest = JSON.parse(new TextDecoder().decode(await dataOf(me)));
+    const byPath = new Map(manifest.files.map(m => [m.path, m]));
+    for (const en of entries) {
+      if (en.name === 'manifest.json') continue;
+      progress('ZIP検証', idx++, allCount);
+      total++;
+      const m = byPath.get(en.name);
+      try {
+        const buf = await dataOf(en);
+        if (!m || buf.byteLength !== m.size || await sha256(buf) !== m.sha256) { ng++; log(`ZIP内の不一致: ${part.name} ${en.name}`, true); }
+      } catch (e) { ng++; log(`ZIP内の読み取り失敗: ${part.name} ${en.name} ${e.message}`, true); }
+    }
+    if (entries.length - 1 !== manifest.files.length) { ng++; log(`${part.name}: manifestと中身の件数が違います`, true); }
+  }
+  progress('ZIP検証', allCount, allCount);
+  log(`ZIP検証 ${lastParts.length}本 / ${total}件 / 不一致・欠落 ${ng}件 / 台帳 ${ledger.length}枚`, ng > 0 || total !== ledger.length);
+}
+
+// ===== 全削除 =====
+async function clearAll() {
+  // 旧版(v1)が残したファイルも含めて、このアプリの保存領域を全部消す
+  const names = []; for await (const [nm] of root.entries()) names.push(nm);
+  for (const nm of names) { try { await root.removeEntry(nm, { recursive: true }); } catch (e) { log(`削除できませんでした: ${nm}`, true); } }
+  // 旧版の台帳(IndexedDB)も消す
+  try {
+    if (indexedDB.databases) for (const db of await indexedDB.databases()) {
+      if (db.name) await new Promise(r => { const q = indexedDB.deleteDatabase(db.name); q.onsuccess = q.onerror = q.onblocked = () => r(); });
+    }
+  } catch (e) { }
+  ledger = []; lastParts = []; seqNo = 0; renderParts();
+  await initFS();
+  log('データを全部消しました');
+}
+
+// ===== 表示 =====
+async function renderStats() {
+  const sum = k => ledger.reduce((a, e) => a + e[k].size, 0);
+  const n = ledger.length;
+  let est = '';
+  try { const q = await navigator.storage.estimate(); est = `${fmtMB(q.usage)} / ${fmtMB(q.quota)}`; } catch (e) { est = '不明'; }
+  const rows = [
+    ['写真の枚数', n + '枚'],
+    ['元の写真', `${fmtMB(sum('orig'))}${n ? '(平均' + fmtMB(sum('orig') / n) + ')' : ''}`],
+    [`ZIP用(長辺${ZIP_SIDE}px)`, `${fmtMB(sum('zip'))}${n ? '(平均' + fmtMB(sum('zip') / n) + ')' : ''}`],
+    [`Excel用(長辺${XL_SIDE}px)`, `${fmtMB(sum('xl'))}${n ? '(平均' + fmtMB(sum('xl') / n) + ')' : ''}`],
+    ['1,000枚ならZIPは約', n ? fmtMB(sum('zip') / n * 1000) : '-'],
+    ['保存容量(使用/上限)', est]
+  ];
+  document.getElementById('stats').innerHTML = rows.map(r => `<tr><td>${r[0]}</td><td class="n">${r[1]}</td></tr>`).join('');
+}
+
+async function renderEnv() {
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  let persisted = '不明'; try { persisted = (await navigator.storage.persisted()) ? '許可されている' : 'まだ'; } catch (e) { }
+  let writable = 'なし';
+  try { const fh = await root.getFileHandle('.probe', { create: true }); writable = typeof fh.createWritable === 'function' ? 'あり' : 'なし'; await root.removeEntry('.probe'); } catch (e) { }
+  let share = 'なし'; try { share = navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.zip', { type: 'application/zip' })] }) ? 'ファイル共有可' : 'なし'; } catch (e) { }
+  const rows = [
+    ['端末/ブラウザ', navigator.userAgent],
+    ['ホーム画面から起動', standalone ? 'はい' : 'いいえ(Safariのタブ)'],
+    ['保存の永続化', persisted],
+    ['OPFS / createWritable', `あり / ${writable}`],
+    ['共有シート', share],
+    ['画面', `${screen.width}x${screen.height} 倍率${devicePixelRatio} / CPU ${navigator.hardwareConcurrency || '?'}`],
+    ['サービスワーカー', navigator.serviceWorker && navigator.serviceWorker.controller ? '有効(制御中)' : '未制御(再読み込みで有効)']
+  ];
+  document.getElementById('env').innerHTML = rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
+  return rows;
+}
+
+// ===== 起動 =====
+document.getElementById('pick').addEventListener('change', ev => {
+  const files = [...ev.target.files]; ev.target.value = '';
+  if (files.length) runJob(`写真の取り込み(${files.length}枚)`, () => importFiles(files, '取り込み'));
+});
+document.getElementById('btnGen').onclick = () => {
+  const n = Number(document.getElementById('genCount').value);
+  runJob(`テスト写真の生成と取り込み(${n}枚)`, async () => {
+    const shaSet = new Set(ledger.map(e => e.orig.sha));
+    const base = ledger.filter(e => e.name.startsWith('test-')).length;
+    let inBytes = 0, ok = 0;
+    for (let i = 0; i < n; i++) {
+      progress('テスト写真', i, n);
+      const f = await genTestPhoto(base + i + 1);
+      const r = await importOne(f, shaSet);
+      if (!r.dup) { ok++; inBytes += r.e.orig.size; }
+      if ((i + 1) % 10 === 0) await saveLedger();
+    }
+    await saveLedger();
+    progress('テスト写真', n, n);
+    log(`テスト写真 ${ok}枚 / 元 平均${fmtMB(inBytes / Math.max(ok, 1))} / 1枚平均 ${(((performance.now() - jobStart) / Math.max(n, 1))).toFixed(0)}ms(生成込み)`);
+  });
+};
+document.getElementById('btnVerify').onclick = () => runJob('全件検証', verifyAll);
+document.getElementById('btnZip').onclick = () => runJob('ZIP作成', makeZip);
+document.getElementById('btnZipVerify').onclick = () => runJob('ZIP検証', verifyZip);
+document.getElementById('btnCopy').onclick = async () => {
+  const env = [...document.querySelectorAll('#env tr')].map(tr => [...tr.children].map(td => td.textContent).join('\n')).join('\n');
+  const text = logLines.join('\n') + '\n\n' + env;
+  try { await navigator.clipboard.writeText(text); log('ログをコピーしました'); }
+  catch (e) { log('コピーできませんでした。ログ欄を長押しして選択してください', true); }
+};
+document.getElementById('btnClear').onclick = () => {
+  if (confirm('取り込んだ写真とZIPを全部消します。よろしいですか?')) runJob('全削除', clearAll);
+};
+
+(async () => {
+  const prev = safeLS(() => localStorage.getItem(RUN_KEY));
+  if (prev) { try { const p = JSON.parse(prev); log(`前回(${p.at})は「${p.task}」の途中で終了しました。クラッシュ/メモリ不足/強制終了の可能性`, true); } catch (e) { } }
+  markIdle();
+  if (!navigator.storage || !navigator.storage.getDirectory) { log('この環境はOPFSに対応していません', true); return; }
+  await initFS();
+  await loadLedger();
+  if ('serviceWorker' in navigator) {
+    try { await navigator.serviceWorker.register('./sw.js'); log('オフライン用キャッシュを登録しました'); } catch (e) { log('サービスワーカー登録失敗: ' + e.message, true); }
+  }
+  try { if (navigator.storage.persist && !(await navigator.storage.persisted())) log('永続化の要求結果: ' + ((await navigator.storage.persist()) ? '許可' : '不許可')); } catch (e) { }
+  await renderEnv();
+  await renderStats();
+  await refreshParts();
+  log(`起動完了(台帳 ${ledger.length}枚)`);
+})();
+</script>
+</body>
+</html>
