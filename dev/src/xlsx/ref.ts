@@ -80,3 +80,11 @@ export function shiftFormula(f: string, at: number, count: number, sheetName?: s
 export function quoteSheet(name: string): string {
   return /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`;
 }
+
+/** 数式を別の位置へ写す(コピー&貼り付けと同じ)。$の付いていない行・列だけずらす */
+export function translateFormula(f: string, dRow: number, dCol = 0): string {
+  if (!dRow && !dCol) return f;
+  const RE = /(?<![\w.$'!:])((?:'(?:[^']|'')+'|[A-Za-z0-9_\u3000-\u9fff\uff00-\uffef.]+)!)?(\$?[A-Z]{1,3}\$?\d+)(?::(\$?[A-Z]{1,3}\$?\d+))?(?![\w(!])/g;
+  const tr = (ref: string) => { const c = parseRef(ref); return toRef({ ...c, row: c.rowAbs ? c.row : c.row + dRow, col: c.colAbs ? c.col : c.col + dCol }); };
+  return f.split(/("(?:[^"]|"")*")/).map((p, i) => i % 2 ? p : p.replace(RE, (_m, sh: string | undefined, a: string, b: string | undefined) => (sh ?? '') + tr(a) + (b ? ':' + tr(b) : ''))).join('');
+}

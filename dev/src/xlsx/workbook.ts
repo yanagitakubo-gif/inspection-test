@@ -5,7 +5,7 @@
 
 import { unzipSync, zipSync, strToU8, strFromU8 } from 'fflate';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
-import { colToNum, numToCol, parseRef, parseRange, quoteSheet, shiftFormula, shiftRange, shiftRow, shiftSqref, toRange, toRef } from './ref';
+import { colToNum, numToCol, parseRef, parseRange, quoteSheet, shiftFormula, shiftRange, shiftRow, shiftSqref, toRange, toRef, translateFormula } from './ref';
 
 const NS_MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -78,6 +78,8 @@ export class Workbook {
   private dirty = new Set<string>();
   readonly wbPath: string;
   private styleCache = new Map<string, number>();
+  /** シートごとの 行番号→row要素 の索引(行を挿入・削除したら作り直す) */
+  rowIndex = new Map<string, Map<number, Element>>();
   private sst: string[] | null = null;
   readonly warnings: string[] = [];
 
@@ -112,10 +114,12 @@ export class Workbook {
   // ---------- パーツ操作 ----------
   has(path: string) { return this.files.has(path); }
   listParts(): string[] { return [...this.files.keys()]; }
-  text(path: string): string { const b = this.files.get(path); if (!b) throw new Error(`パーツがありません: ${path}`); return strFromU8(b); }
+  /** 編集中(DOM)の内容をファイルの中身に反映 */
+  private flush(path: string) { if (this.dirty.has(path) && this.docs.has(path)) { this.files.set(path, strToU8(this.serialize(this.docs.get(path)!))); this.dirty.delete(path); } }
+  text(path: string): string { this.flush(path); const b = this.files.get(path); if (!b) throw new Error(`パーツがありません: ${path}`); return strFromU8(b); }
   setText(path: string, s: string) { this.docs.delete(path); this.dirty.delete(path); this.files.set(path, strToU8(s)); if (!this.order.includes(path)) this.order.push(path); }
   setBinary(path: string, b: Uint8Array) { this.docs.delete(path); this.dirty.delete(path); this.files.set(path, b); if (!this.order.includes(path)) this.order.push(path); }
-  binary(path: string) { return this.files.get(path); }
+  binary(path: string) { this.flush(path); return this.files.get(path); }
   doc(path: string): Document {
     let d = this.docs.get(path);
     if (!d) { d = parser.parseFromString(this.text(path), 'text/xml') as unknown as Document; this.docs.set(path, d); }
@@ -287,6 +291,7 @@ export class Workbook {
 
   /** パーツとその参照先(図形・VML・コントロール設定・コメント)を再帰的に複製。画像などは共有 */
   private copyPartTree(src: string, dst: string, map: Map<string, string>) {
+    this.flush(src); this.flush(relsPath(src));
     this.files.set(dst, this.files.get(src)!.slice()); this.order.push(dst);
     const ct = this.contentTypeOf(src); if (ct && !this.isDefaultType(src)) this.addContentType(dst, ct);
     const srcRels = relsPath(src);
@@ -296,7 +301,8 @@ export class Workbook {
       if (r.getAttribute('TargetMode') === 'External') continue;
       const type = r.getAttribute('Type') || '';
       const target = resolve(src, r.getAttribute('Target')!);
-      const shared = /\/(image|printerSettings|oleObject|package|hyperlink|activeXControlBinary)$/.test(type);
+      if (!this.files.has(target)) continue; // 壊れた参照(NULL など)は写さない
+      const shared = /\/(image|hdphoto|printerSettings|oleObject|package|hyperlink|activeXControlBinary)$/.test(type);
       if (shared || type === REL_SHEET) continue;
       let nt = map.get(target);
       if (!nt) {
@@ -411,21 +417,20 @@ export class Workbook {
     const wv = desc(wbd.documentElement, 'workbookView')[0];
     if (wv) for (const a of ['activeTab', 'firstSheet']) if (wv.hasAttribute(a)) { const v = +wv.getAttribute(a)!; if (v >= idx && v > 0) wv.setAttribute(a, String(v - 1)); }
     this.touch(this.wbPath);
-    // パーツの削除(このシートだけが使うもの)
-    const drop = (p: string) => {
+    // パーツの削除(このシートだけが使うもの。画像は他と共有のことがあるので後で removeOrphanParts)
+    const toRemove: string[] = []; const seen = new Set<string>();
+    const collect = (p: string) => {
+      if (seen.has(p)) return; seen.add(p); toRemove.push(p);
       for (const r of this.rels(p)) {
         if (r.mode === 'External') continue;
         const t = resolve(p, r.target);
-        if (/\/(image|printerSettings)$/.test(r.type)) continue;
-        if (this.files.has(t)) drop(t);
+        if (/\/(image|hdphoto|printerSettings)$/.test(r.type)) continue;
+        if (this.files.has(t)) collect(t);
       }
-      this.files.delete(p); this.docs.delete(p); this.dirty.delete(p);
-      const rr = relsPath(p); this.files.delete(rr); this.docs.delete(rr); this.dirty.delete(rr);
-      const ct = this.doc('[Content_Types].xml');
-      for (const o of kids(ct.documentElement, 'Override')) if (o.getAttribute('PartName') === '/' + p) ct.documentElement.removeChild(o);
-      this.touch('[Content_Types].xml');
     };
-    drop(path);
+    collect(path);
+    this.removeParts(toRemove);
+    this.rowIndex.delete(path);
     // calcChain は削除したシートを指すことがあるので消す(Excelが再作成する)
     const cc = this.rels(this.wbPath).find(r => r.type.endsWith('/calcChain'));
     if (cc) {
@@ -447,6 +452,112 @@ export class Workbook {
     const dn = this.definedNamesEl(false);
     if (dn) for (const e of kids(dn, 'definedName')) e.textContent = (e.textContent ?? '').split(quoteSheet(oldName) + '!').join(quoteSheet(newName) + '!');
     this.touch(this.wbPath);
+  }
+
+
+  // ---------- パーツの追加・削除(まとめて扱う) ----------
+  addOverride(partName: string, ct: string) { this.addContentType(partName, ct); }
+  /** パーツを消す(関係ファイルとContent Typesの登録も) */
+  removePart(p: string) { this.removeParts([p]); }
+  /** まとめて消す(Content Typesは1回だけ見る) */
+  removeParts(list: string[]) {
+    if (!list.length) return;
+    const set = new Set<string>();
+    for (const p of list) {
+      for (const q of [p, relsPath(p)]) { this.files.delete(q); this.docs.delete(q); this.dirty.delete(q); }
+      set.add('/' + p);
+    }
+    const ct = this.doc('[Content_Types].xml'); let ch = false;
+    for (const o of kids(ct.documentElement, 'Override')) if (set.has(o.getAttribute('PartName')!)) { ct.documentElement.removeChild(o); ch = true; }
+    if (ch) this.touch('[Content_Types].xml');
+  }
+  /** 関係(rels)をまとめて追加。返り値はIdの配列 */
+  addRels(part: string, entries: { type: string; target: string }[]): string[] {
+    const p = relsPath(part);
+    const d = this.files.has(p) ? this.doc(p) : this.newDoc(p, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n<Relationships xmlns="${NS_PKG_REL}"></Relationships>`);
+    const used = new Set(kids(d.documentElement, 'Relationship').map(r => r.getAttribute('Id')));
+    let n = 1; const ids: string[] = [];
+    for (const e of entries) {
+      while (used.has(`rId${n}`)) n++;
+      const id = `rId${n}`; used.add(id); ids.push(id);
+      const el = d.createElementNS(NS_PKG_REL, 'Relationship');
+      el.setAttribute('Id', id); el.setAttribute('Type', e.type); el.setAttribute('Target', relative(part, e.target));
+      d.documentElement.appendChild(el);
+    }
+    this.touch(p);
+    return ids;
+  }
+  /** 条件に合う関係を消し、消した関係の参照先パスを返す */
+  removeRels(part: string, pred: (r: Rel) => boolean): string[] {
+    const p = relsPath(part); if (!this.files.has(p)) return [];
+    const d = this.doc(p); const out: string[] = [];
+    for (const e of kids(d.documentElement, 'Relationship')) {
+      const r = { id: e.getAttribute('Id')!, type: e.getAttribute('Type')!, target: e.getAttribute('Target')!, mode: e.getAttribute('TargetMode') || undefined };
+      if (pred(r)) { d.documentElement.removeChild(e); out.push(resolve(part, r.target)); }
+    }
+    if (out.length) this.touch(p);
+    return out;
+  }
+  resolvePath(from: string, target: string) { return resolve(from, target); }
+  /** XMLの中で使われていない関係(r:id/r:embed など)を消す */
+  pruneUnusedRels(part: string) {
+    const p = relsPath(part); if (!this.files.has(p)) return;
+    const d = this.doc(part); const usedIds = new Set<string>();
+    const all = d.documentElement.getElementsByTagName('*');
+    for (let i = 0; i < all.length; i++) { const e = all[i] as El; for (let k = 0; k < e.attributes.length; k++) { const a = e.attributes[k]; if (a.namespaceURI === NS_R) usedIds.add(a.value); } }
+    const rd = this.doc(p); let ch = false;
+    for (const r of kids(rd.documentElement, 'Relationship')) if (!usedIds.has(r.getAttribute('Id')!) && r.getAttribute('TargetMode') !== 'External') { rd.documentElement.removeChild(r); ch = true; }
+    if (ch) this.touch(p);
+  }
+  /** 番号付きの新しいパーツ名を連番で n 個 */
+  nextNumberedParts(prefix: string, ext: string, n: number): string[] {
+    let max = 0; const re = new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\d+)\\.' + ext + '$');
+    for (const k of this.files.keys()) { const m = re.exec(k); if (m) max = Math.max(max, +m[1]); }
+    return Array.from({ length: n }, (_, i) => `${prefix}${max + 1 + i}.${ext}`);
+  }
+  /** VML(旧形式の図形)の idmap 番号で、使われているもの(このパーツ以外) */
+  usedIdmapBlocks(exceptPath?: string): Set<number> {
+    const used = new Set<number>();
+    for (const k of this.files.keys()) {
+      if (!k.endsWith('.vml') || k === exceptPath) continue;
+      const m = /<o:idmap[^>]*data="([^"]*)"/.exec(this.text(k));
+      if (m) for (const x of m[1].split(',')) if (x.trim()) used.add(+x);
+    }
+    return used;
+  }
+  /** 既定のフォントの数字の幅(px)。列幅→ピクセルの換算に使う */
+  maxDigitWidth(): number {
+    const root = this.doc(this.stylesPath()).documentElement;
+    const f = kids(kid(root, 'fonts')!, 'font')[0];
+    const name = f ? (kid(f, 'name')?.getAttribute('val') ?? '') : '';
+    const sz = f ? +(kid(f, 'sz')?.getAttribute('val') ?? 11) : 11;
+    const jp = /ＭＳ|MS |ゴシック|明朝|Meiryo|メイリオ|游/.test(name);
+    return Math.max(5, Math.round(sz * (jp ? 8 : 7) / 11));
+  }
+  /** Excelに開いたとき数式を全部計算し直させる */
+  setFullCalcOnLoad() {
+    const d = this.doc(this.wbPath); let c = kid(d.documentElement, 'calcPr');
+    if (!c) { c = d.createElementNS(NS_MAIN, 'calcPr'); d.documentElement.appendChild(c); }
+    c.setAttribute('fullCalcOnLoad', '1'); this.touch(this.wbPath);
+  }
+  /** どこからも参照されていないパーツ(消したシートの画像など)を消す */
+  removeOrphanParts(): string[] {
+    const keep = new Set<string>(['[Content_Types].xml', '_rels/.rels']);
+    const stack = [''];
+    while (stack.length) {
+      const part = stack.pop()!;
+      for (const r of this.rels(part)) {
+        if (r.mode === 'External') continue;
+        const t = resolve(part, r.target);
+        if (keep.has(t) || !this.files.has(t)) continue;
+        keep.add(t); stack.push(t);
+        if (this.files.has(relsPath(t))) keep.add(relsPath(t));
+      }
+    }
+    if (this.files.has(relsPath(this.wbPath))) keep.add(relsPath(this.wbPath));
+    const removed = [...this.files.keys()].filter(k => !keep.has(k));
+    this.removeParts(removed);
+    return removed;
   }
 
   // ---------- 画像 ----------
@@ -478,6 +589,8 @@ export class Workbook {
   }
 }
 
+export { kids as xmlKids, kid as xmlKid, desc as xmlDesc, elementChildren as xmlChildren, insertOrdered, parser as xmlParser, serializer as xmlSerializer, relsPath, NS_MAIN, NS_R, NS_XDR, NS_A, EMU_PER_PX };
+
 function hasAncestor(el: Node, local: string): boolean { for (let p = el.parentNode; p; p = p.parentNode) if ((p as El).localName === local) return true; return false; }
 
 export type CellValue = string | number | null;
@@ -500,15 +613,23 @@ export class Sheet {
   private sheetData(): El { return kid(this.root, 'sheetData')!; }
   private touch() { this.wb.touch(this.path); }
 
+  private rowIdx(): Map<number, El> {
+    let idx = this.wb.rowIndex.get(this.path);
+    if (!idx) { idx = new Map(); for (const row of kids(this.sheetData(), 'row')) idx.set(+row.getAttribute('r')!, row); this.wb.rowIndex.set(this.path, idx); }
+    return idx;
+  }
+  private invalidateRows() { this.wb.rowIndex.delete(this.path); }
   private rowEl(r: number, create: boolean): El | null {
-    const sd = this.sheetData();
-    for (const row of kids(sd, 'row')) {
-      const n = +row.getAttribute('r')!;
-      if (n === r) return row;
-      if (n > r) { if (!create) return null; const el = this.d.createElementNS(NS_MAIN, 'row'); el.setAttribute('r', String(r)); sd.insertBefore(el, row); return el; }
-    }
+    const idx = this.rowIdx();
+    const hit = idx.get(r); if (hit) return hit;
     if (!create) return null;
-    const el = this.d.createElementNS(NS_MAIN, 'row'); el.setAttribute('r', String(r)); sd.appendChild(el); return el;
+    const sd = this.sheetData();
+    const el = this.d.createElementNS(NS_MAIN, 'row'); el.setAttribute('r', String(r));
+    let maxKey = 0; for (const k of idx.keys()) if (k > maxKey) maxKey = k;
+    if (r > maxKey) sd.appendChild(el);
+    else { const next = kids(sd, 'row').find(x => +x.getAttribute('r')! > r) ?? null; sd.insertBefore(el, next); }
+    idx.set(r, el);
+    return el;
   }
   private cellEl(ref: string, create: boolean): El | null {
     const { col, row } = parseRef(ref);
@@ -595,7 +716,7 @@ export class Sheet {
     return f && f.getAttribute('defaultColWidth') ? +f.getAttribute('defaultColWidth')! : 8.43;
   }
   /** データがある最後の行 */
-  maxRow(): number { const rs = kids(this.sheetData(), 'row'); return rs.length ? +rs[rs.length - 1].getAttribute('r')! : 0; }
+  maxRow(): number { let m = 0; for (const k of this.rowIdx().keys()) if (k > m) m = k; return m; }
   /** 行が非表示か */
   rowHidden(row: number): boolean { const r = this.rowEl(row, false); return !!r && (r.getAttribute('hidden') === '1' || r.getAttribute('ht') === '0'); }
   /** 印刷上の行の高さ(pt) */
@@ -670,6 +791,7 @@ export class Sheet {
   shiftRows(at: number, count: number, copyStyleFrom?: number) {
     if (!count) return;
     const sd = this.sheetData();
+    this.invalidateRows();
     // 1. セル
     const template = copyStyleFrom ? this.rowEl(copyStyleFrom, false)?.cloneNode(true) as El | undefined : undefined;
     for (const row of kids(sd, 'row')) {
@@ -694,6 +816,7 @@ export class Sheet {
         sd.insertBefore(el, anchor);
       }
     }
+    this.invalidateRows();
     // 2. 結合
     const mc = kid(this.root, 'mergeCells');
     if (mc) {
@@ -825,6 +948,128 @@ export class Sheet {
       changed = true;
     }
     if (changed) this.wb.touch(dp);
+  }
+
+
+  /**
+   * 行のまとまりを別の場所へ写す(値・書式・数式・行の高さ・結合・入力規則)。
+   * 図形・チェックボックスは写さない。写し先は空であること。
+   */
+  copyRows(srcStart: number, srcEnd: number, dstStart: number) {
+    const d = dstStart - srcStart; if (!d) return;
+    const sd = this.sheetData();
+    this.invalidateRows();
+    const masters = new Map<string, { text: string; row: number; col: number }>();
+    for (const f of desc(sd, 'f')) if (f.getAttribute('t') === 'shared' && f.getAttribute('ref') && f.textContent) {
+      const c = parseRef((f.parentNode as El).getAttribute('r')!); masters.set(f.getAttribute('si')!, { text: f.textContent, row: c.row, col: c.col });
+    }
+    const allRows = kids(sd, 'row');
+    const src = allRows.filter(r => { const n = +r.getAttribute('r')!; return n >= srcStart && n <= srcEnd; });
+    const dstEnd = srcEnd + d;
+    if (allRows.some(r => { const n = +r.getAttribute('r')!; return n >= dstStart && n <= dstEnd && kids(r, 'c').some(c => elementChildren(c).length); })) throw new Error(`写し先の行が空ではありません: ${dstStart}〜${dstEnd}`);
+    for (const r of allRows) { const n = +r.getAttribute('r')!; if (n >= dstStart && n <= dstEnd) sd.removeChild(r); }
+    const anchor = kids(sd, 'row').find(r => +r.getAttribute('r')! > dstEnd) ?? null;
+    for (const row of src) {
+      const nr = +row.getAttribute('r')! + d;
+      const el = row.cloneNode(true) as El; el.setAttribute('r', String(nr));
+      for (const c of kids(el, 'c')) {
+        const ref = parseRef(c.getAttribute('r')!); c.setAttribute('r', toRef({ col: ref.col, row: nr }));
+        const f = kid(c, 'f'); if (!f) continue;
+        if (f.getAttribute('t') === 'shared') {
+          const m = masters.get(f.getAttribute('si') ?? '');
+          f.removeAttribute('t'); f.removeAttribute('si'); f.removeAttribute('ref');
+          if (m) f.textContent = translateFormula(m.text, ref.row - m.row + d, ref.col - m.col); else c.removeChild(f);
+        } else {
+          f.textContent = translateFormula(f.textContent ?? '', d, 0);
+          const fr = f.getAttribute('ref'); if (fr) { const rg = parseRange(fr); f.setAttribute('ref', toRange({ s: { ...rg.s, row: rg.s.row + d }, e: { ...rg.e, row: rg.e.row + d } })); }
+        }
+      }
+      sd.insertBefore(el, anchor);
+    }
+    this.invalidateRows();
+    // 結合
+    const mc = kid(this.root, 'mergeCells');
+    if (mc) {
+      for (const e of kids(mc, 'mergeCell')) {
+        const rg = parseRange(e.getAttribute('ref')!);
+        if (rg.s.row >= srcStart && rg.e.row <= srcEnd) { const n = this.d.createElementNS(NS_MAIN, 'mergeCell'); n.setAttribute('ref', toRange({ s: { ...rg.s, row: rg.s.row + d }, e: { ...rg.e, row: rg.e.row + d } })); mc.appendChild(n); }
+      }
+      mc.setAttribute('count', String(kids(mc, 'mergeCell').length));
+    }
+    // 入力規則・条件付き書式(範囲を写し先にも広げる)
+    const extend = (sq: string) => {
+      const add: string[] = [];
+      for (const p of sq.split(/\s+/).filter(Boolean)) { const rg = parseRange(p); if (rg.s.row >= srcStart && rg.e.row <= srcEnd) add.push(toRange({ s: { ...rg.s, row: rg.s.row + d }, e: { ...rg.e, row: rg.e.row + d } })); }
+      return add.length ? sq + ' ' + add.join(' ') : sq;
+    };
+    for (const local of ['dataValidation', 'conditionalFormatting']) for (const e of desc(this.root, local)) { const sq = e.getAttribute('sqref'); if (sq) e.setAttribute('sqref', extend(sq)); }
+    for (const e of desc(this.root, 'sqref')) e.textContent = extend(e.textContent ?? '');
+    const dim = kid(this.root, 'dimension');
+    if (dim) { const rg = parseRange(dim.getAttribute('ref')!); if (rg.e.row < dstEnd) { rg.e.row = dstEnd; dim.setAttribute('ref', toRange(rg)); } }
+    this.touch();
+  }
+
+  /** 数式は残したまま、表示用の計算結果(キャッシュ)だけ書き換える */
+  setFormulaResult(ref: string, value: string) {
+    const c = this.cellEl(ref, true)!;
+    const f = kid(c, 'f'); if (!f) { this.setValue(ref, value); return; }
+    for (const v of kids(c, 'v')) c.removeChild(v);
+    for (const x of kids(c, 'is')) c.removeChild(x);
+    c.setAttribute('t', 'str');
+    const v = this.d.createElementNS(NS_MAIN, 'v'); v.textContent = value; c.appendChild(v);
+    this.touch();
+  }
+  hasFormula(ref: string): boolean { const c = this.cellEl(ref, false); return !!c && !!kid(c, 'f'); }
+
+  /** 列のピクセル幅(Excelの換算式) */
+  colPx(col: number): number {
+    const w = this.colWidth(col); if (w <= 0) return 0;
+    const mdw = this.wb.maxDigitWidth();
+    return Math.floor(((256 * w + Math.floor(128 / mdw)) / 256) * mdw);
+  }
+  /** 位置の換算: (0始まりの)列・行の左上のEMU、EMUからセルと端からのずれ */
+  geometry() {
+    const colStart: number[] = [0], rowStart: number[] = [0];
+    const cx = (c0: number) => { while (colStart.length <= c0) colStart.push(colStart[colStart.length - 1] + this.colPx(colStart.length) * EMU_PER_PX); return colStart[c0]; };
+    const ry = (r0: number) => { while (rowStart.length <= r0) rowStart.push(rowStart[rowStart.length - 1] + Math.round(this.effectiveRowHeight(rowStart.length) * 12700)); return rowStart[r0]; };
+    const atX = (x: number): [number, number] => { let c = 0; while (cx(c + 1) <= x && c < 16383) c++; return [c, x - cx(c)]; };
+    const atY = (y: number): [number, number] => { let r = 0; while (ry(r + 1) <= y && r < 1048575) r++; return [r, y - ry(r)]; };
+    return { colX: cx, rowY: ry, atX, atY };
+  }
+
+  /** 条件に合う描画(画像・図形)を消す。返り値は消した数 */
+  removeAnchorsWhere(pred: (a: { kind: string; name: string; from: [number, number]; to: [number, number] | null }) => boolean): number {
+    const rel = this.wb.rels(this.path).find(r => r.type === REL_DRAWING); if (!rel) return 0;
+    const dp = resolve(this.path, rel.target); const d = this.wb.doc(dp);
+    let n = 0;
+    for (const a of this.anchors()) if (pred(a)) { a.el.parentNode!.removeChild(a.el); n++; }
+    if (n) { this.wb.touch(dp); this.wb.pruneUnusedRels(dp); }
+    void d; return n;
+  }
+
+  /** 画像を絶対位置(EMU)で貼る。セルの位置に直して twoCellAnchor(セルに合わせて移動)にする */
+  addImageAbs(bytes: Uint8Array, ext: 'jpeg' | 'png', x: number, y: number, cx: number, cy: number, name = '図', geo = this.geometry()) {
+    const [c1, o1] = geo.atX(x), [r1, p1] = geo.atY(y), [c2, o2] = geo.atX(x + cx), [r2, p2] = geo.atY(y + cy);
+    const media = this.wb.addMedia(bytes, ext);
+    const dp = this.wb.drawingFor(this.path);
+    const rid = this.wb.relImage(dp, media);
+    const d = this.wb.doc(dp); const id = this.wb.nextShapeId(dp);
+    const xml = `<xdr:twoCellAnchor xmlns:xdr="${NS_XDR}" xmlns:a="${NS_A}" xmlns:r="${NS_R}" editAs="oneCell"><xdr:from><xdr:col>${c1}</xdr:col><xdr:colOff>${o1}</xdr:colOff><xdr:row>${r1}</xdr:row><xdr:rowOff>${p1}</xdr:rowOff></xdr:from><xdr:to><xdr:col>${c2}</xdr:col><xdr:colOff>${o2}</xdr:colOff><xdr:row>${r2}</xdr:row><xdr:rowOff>${p2}</xdr:rowOff></xdr:to><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${id}" name="${name} ${id}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="${rid}" cstate="print"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>`;
+    const el = parser.parseFromString(xml, 'text/xml').documentElement as unknown as El;
+    d.documentElement.appendChild(d.importNode(el, true)); this.wb.touch(dp);
+  }
+
+
+  /** 番号入りの丸(ピン)を絶対位置(EMU、中心)に置く。Excel上で動かせる図形 */
+  addPin(cxEmu: number, cyEmu: number, diameter: number, text: string, color = 'FF0000', geo = this.geometry(), fontPt = 8) {
+    const dp = this.wb.drawingFor(this.path); const d = this.wb.doc(dp);
+    const id = this.wb.nextShapeId(dp);
+    const x = Math.round(cxEmu - diameter / 2), y = Math.round(cyEmu - diameter / 2);
+    const [c1, o1] = geo.atX(x), [r1, p1] = geo.atY(y), [c2, o2] = geo.atX(x + diameter), [r2, p2] = geo.atY(y + diameter);
+    const t = text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const xml = `<xdr:twoCellAnchor xmlns:xdr="${NS_XDR}" xmlns:a="${NS_A}" editAs="oneCell"><xdr:from><xdr:col>${c1}</xdr:col><xdr:colOff>${o1}</xdr:colOff><xdr:row>${r1}</xdr:row><xdr:rowOff>${p1}</xdr:rowOff></xdr:from><xdr:to><xdr:col>${c2}</xdr:col><xdr:colOff>${o2}</xdr:colOff><xdr:row>${r2}</xdr:row><xdr:rowOff>${p2}</xdr:rowOff></xdr:to><xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="${id}" name="ピン ${t}"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${diameter}" cy="${diameter}"/></a:xfrm><a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></a:ln></xdr:spPr><xdr:txBody><a:bodyPr vertOverflow="overflow" horzOverflow="overflow" wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="ctr" anchorCtr="1"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="ja-JP" altLang="en-US" sz="${Math.round(fontPt * 100)}" b="1"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></a:rPr><a:t>${t}</a:t></a:r></a:p></xdr:txBody></xdr:sp><xdr:clientData/></xdr:twoCellAnchor>`;
+    const el = parser.parseFromString(xml, 'text/xml').documentElement as unknown as El;
+    d.documentElement.appendChild(d.importNode(el, true)); this.wb.touch(dp);
   }
 
   /** 画像(JPEG/PNG)を貼る。twoCellAnchor(セルと一緒に移動・サイズ変更) */

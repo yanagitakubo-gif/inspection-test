@@ -55,6 +55,16 @@ class Book:
         self.sheets = []
         for s in wb.find('m:sheets', NS):
             self.sheets.append((s.get('name'), self.resolve('xl/workbook.xml', rels[s.get(R_ID)])))
+        # 印刷範囲(シートごとの最終行)。範囲外は使い回しの残りなので読まない
+        self.print_last = {}
+        names_in_order = [n for n, _ in self.sheets]
+        dn = wb.find('m:definedNames', NS)
+        if dn is not None:
+            for e in dn.findall('m:definedName', NS):
+                if e.get('name') == '_xlnm.Print_Area' and e.get('localSheetId') is not None:
+                    m = re.search(r'\$?[A-Z]+\$?(\d+)\s*$', (e.text or '').split(',')[0])
+                    if m:
+                        self.print_last[names_in_order[int(e.get('localSheetId'))]] = int(m.group(1))
         self.sst = []
         if 'xl/sharedStrings.xml' in self.names:
             for si in ET.fromstring(self.z.read('xl/sharedStrings.xml')).findall('m:si', NS):
@@ -232,7 +242,8 @@ def extract_14(book, photo_out, thumb_side=1280):
                 pics.append((fr[0] + 1, fr[2] + 1, book.resolve(dpath, drels[blip.get(R_EMBED)])))
         # レコード: B列「部位」の行が見出し
         maxr = max((r for r, _ in cells), default=0)
-        heads = [r for r in range(1, maxr + 1) if (text_of(cells, r, 2) or '').replace('\u3000', '') == '部位']
+        last = book.print_last.get(name, maxr)
+        heads = [r for r in range(1, min(maxr, last) + 1) if (text_of(cells, r, 2) or '').replace('\u3000', '') == '部位']
         for i, h in enumerate(heads):
             end = (heads[i + 1] - 1) if i + 1 < len(heads) else min(maxr, h + 30)
             # 「（注意）」や次ページの見出しで切る
