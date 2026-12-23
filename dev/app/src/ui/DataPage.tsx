@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
-import { Header, go, Progress, fmtMB, useAsync, timeAgo, toast } from './common';
-import { getPrevious, openProject, setPrevious, useStore } from '../store/state';
+import { Header, go, Progress, fmtMB, useAsync, timeAgo, toast, friendlyError } from './common';
+import { getPrevious, mutate, openProject, setPrevious, useStore } from '../store/state';
 import { cleanupUnused, exportData, restoreData, saveBlob, shareBlob } from '../lib/exportData';
 import { importPrevious } from '../lib/previous';
 import { usage, storageKind } from '../store/files';
@@ -18,29 +18,35 @@ export function DataPage() {
   const kind = useAsync(storageKind, []);
   const persisted = useAsync(async () => { try { return await navigator.storage.persisted(); } catch { return false; } }, []);
   const prev = getPrevious();
-  const run = async (fn: () => Promise<void>) => { setErr(''); setMsg(''); try { await fn(); } catch (e: any) { console.error(e); setErr(String(e?.message ?? e)); } setBusy(null); };
+  const run = async (fn: () => Promise<void>) => { setErr(''); setMsg(''); try { await fn(); } catch (e: any) { console.error(e); setErr(friendlyError(e)); } setBusy(null); };
   const est = p.photos.reduce((a, x) => a + (x.zipSize || 0), 0);
-  const changed = !p.lastExportAt || p.updatedAt > p.lastExportAt;
+  const changed = !p.lastBackupAt || p.updatedAt > p.lastBackupAt;
+  const markSaved = () => mutate(pr => { pr.lastBackupAt = new Date().toISOString(); }, { touch: false });
   const share = async (x: { name: string; blob: Blob }) => {
     const r = await shareBlob(x.blob, x.name);
-    if (r === 'unsupported') saveBlob(x.blob, x.name);
+    if (r === 'shared') { markSaved(); toast('保存しました'); }
+    else if (r === 'unsupported') { saveBlob(x.blob, x.name); markSaved(); }
   };
   return <div class="page">
-    <Header title="PCへ渡す・取り込み" back={() => go('')} />
+    <Header title="バックアップ・PCへ渡す" back={() => go('')} />
     <main class="narrow">
       <section class="card">
-        <h3>PCへ渡す(報告書を作るため)</h3>
-        <p>記録・写真・図面を ZIPファイルにまとめます。できたら「共有」→「"ファイル"に保存」で保存し、PCへ移してください。</p>
+        <h3>記録と写真の保存場所</h3>
+        <p>記録と写真は、このiPadの中の、このアプリ専用の場所に保存されています(写真アプリや「ファイル」アプリには出ません)。アプリのアイコンを削除したり、iPadを初期化したりすると消えます。</p>
+        <p>そのため、<b>毎日の終わりに、下の「ZIPを作る」→「共有(ファイルに保存)」で「ファイル」アプリに保存</b>してください。保存したZIPを「ファイル」アプリで開くと、写真が建物・階ごとのフォルダに写真番号の名前で入っていて、記録の一覧(記録一覧.csv)も見られます。このZIPは、PCで報告書を作るときや、別のiPadに戻すときにも使います。</p>
+      </section>
+      <section class="card">
+        <h3>バックアップ・PCへ渡す</h3>
         <table class="kv">
-          <tr><td>入るもの</td><td>記録 {p.findings.length}件・写真 {p.photos.length}枚(約{fmtMB(est)})</td></tr>
-          <tr><td>前回書き出し</td><td>{p.lastExportAt ? <>{new Date(p.lastExportAt).toLocaleString('ja-JP')}({timeAgo(p.lastExportAt)}){changed ? <span class="warn"> その後に変更あり</span> : <span class="ok"> その後の変更なし</span>}</> : <span class="warn">まだ書き出していません</span>}</td></tr>
+          <tr><td>入るもの</td><td>記録 {p.findings.length}件・写真 {p.photos.length}枚(約{fmtMB(est)})・図面・記録一覧</td></tr>
+          <tr><td>最後に保存</td><td>{p.lastBackupAt ? <>{new Date(p.lastBackupAt).toLocaleString('ja-JP')}({timeAgo(p.lastBackupAt)}){changed ? <span class="warn"> その後に変更あり</span> : <span class="ok"> その後の変更なし</span>}</> : <span class="warn">まだ保存していません</span>}</td></tr>
         </table>
         <div class="row">
           <button class="big" disabled={!!busy} onClick={() => run(async () => {
             setParts([]); setSkipped([]); setBusy({ text: 'ZIPを作っています' });
             const r = await exportData(limit, (t, i, n) => setBusy({ text: 'ZIPを作っています', i, n }));
             setParts(r.parts); setSkipped(r.skipped);
-            setMsg(r.parts.length > 1 ? `ZIPが${r.parts.length}本できました。全部をPCへ移してください。` : 'ZIPができました。下の「共有」から保存してください。');
+            setMsg(r.parts.length > 1 ? `ZIPが${r.parts.length}本できました。1本ずつ「共有(ファイルに保存)」で保存してください(全部で1組です)。` : 'ZIPができました。下の「共有(ファイルに保存)」を押し、「"ファイル"に保存」を選んでください。');
           })}>ZIPを作る</button>
           <details class="inline"><summary>詳しい設定</summary>
             <span>1本の上限 </span><select value={limit} onChange={(e: any) => setLimit(+e.currentTarget.value)}><option value={500}>500MB</option><option value={1000}>1GB</option><option value={1500}>1.5GB</option></select>
@@ -49,10 +55,10 @@ export function DataPage() {
         {parts.map(x => <div class="row item">
           <span style={{ flex: 1 }}>{x.name}<br /><span class="sub">{fmtMB(x.blob.size)}</span></span>
           <button onClick={() => void share(x)}>共有(ファイルに保存)</button>
-          <button class="sec" onClick={() => saveBlob(x.blob, x.name)}>ダウンロード</button>
+          <button class="sec" onClick={() => { saveBlob(x.blob, x.name); markSaved(); }}>ダウンロード</button>
         </div>)}
         {skipped.length > 0 && <p class="ng">見つからないファイルが {skipped.length} 個あり、ZIPに入っていません(写真の保存に失敗した可能性があります): {skipped.slice(0, 5).join('、')}{skipped.length > 5 ? ' ほか' : ''}</p>}
-        {parts.length > 0 && <p class="hint">PCでは、このアプリの「報告書を作る」を開き、ZIPを全部選びます。</p>}
+        {parts.length > 0 && <p class="hint">保存先は「このiPad内」「iCloud Drive」、つないだ外付けSSDなどから選べます。PCでは、このアプリの「報告書を作る」を開き、ZIPを全部選びます。</p>}
       </section>
       <section class="card">
         <h3>前回の指摘(前回データ)</h3>

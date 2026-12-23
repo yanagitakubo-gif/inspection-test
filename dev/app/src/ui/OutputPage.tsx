@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { Header, go, Progress } from './common';
+import { Header, go, Progress, friendlyError } from './common';
 import { getProject } from '../store/state';
 import { kvGet, kvSet } from '../store/db';
 import { loadDataZips, saveBlob, type LoadedData } from '../lib/exportData';
@@ -62,7 +62,7 @@ export function OutputPage() {
       }
     } catch (e: any) {
       console.error(e);
-      const m = String(e?.message ?? e);
+      const m = friendlyError(e);
       setErr(`${NAMES[k]} を作れませんでした: ${m}${/見つかりません|様式|シート/.test(m) ? '。様式のファイルが違うかもしれません。前年度に提出した同じ様式のExcelを選んでください。' : ''}`);
     }
     setBusy(null);

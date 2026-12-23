@@ -5,7 +5,7 @@ import { putFile } from '../store/files';
 import { photoVariants } from './image';
 import { sha256 } from './hash';
 
-export interface AddResult { added: AppPhoto[]; duplicates: string[]; failed: string[]; }
+export interface AddResult { added: AppPhoto[]; duplicates: string[]; failed: string[]; error?: unknown; }
 
 export async function addPhotos(findingId: string, files: File[], onProgress?: (i: number, n: number) => void): Promise<AddResult> {
   const res: AddResult = { added: [], duplicates: [], failed: [] };
@@ -35,7 +35,7 @@ export async function addPhotos(findingId: string, files: File[], onProgress?: (
         pr.photos.push(photo); fd.photoIds.push(photo.id);
       });
       res.added.push(photo);
-    } catch (e) { console.error(e); res.failed.push(f.name); }
+    } catch (e) { console.error(e); res.failed.push(f.name); res.error ??= e; }
   }
   onProgress?.(files.length, files.length);
   return res;

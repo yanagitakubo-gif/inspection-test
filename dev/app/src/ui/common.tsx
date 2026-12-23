@@ -76,6 +76,13 @@ export function Progress({ text, i, n }: { text: string; i?: number; n?: number 
 }
 
 // ---------- お知らせ(画面の下に数秒出る) ----------
+/** エラーを、使う人に分かる言葉にする */
+export function friendlyError(e: any): string {
+  const name = String(e?.name ?? ''), msg = String(e?.message ?? e ?? '');
+  if (name === 'QuotaExceededError' || /quota/i.test(msg)) return 'iPad(端末)の空き容量が足りません。いらない写真やアプリを消すか、「バックアップ・PCへ渡す」の「使っていないファイルを消す」を試してください';
+  if (name === 'NotReadableError' || /could not be read|not readable/i.test(msg)) return 'ファイルを読めませんでした。もう一度選び直してください';
+  return msg;
+}
 type ToastItem = { id: number; text: string; kind: 'ok' | 'warn' };
 let toasts: ToastItem[] = []; let tid = 0; const tsubs = new Set<() => void>();
 export function toast(text: string, kind: 'ok' | 'warn' = 'ok') {

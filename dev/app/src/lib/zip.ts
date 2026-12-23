@@ -13,14 +13,40 @@ export async function openZip(file: Blob): Promise<ZipReader> {
   if (p < 0) throw new Error('ZIPファイルではありません(終端が見つかりません)');
   const dv = new DataView(tail.buffer, tail.byteOffset + p);
   let count = dv.getUint16(10, true), cdSize = dv.getUint32(12, true), cdOff = dv.getUint32(16, true);
-  if (cdOff === 0xFFFFFFFF || count === 0xFFFF) throw new Error('ZIP64形式には対応していません(4GB未満に分けてください)');
+  if (cdOff === 0xFFFFFFFF || count === 0xFFFF || cdSize === 0xFFFFFFFF) {
+    // ZIP64(ほかの道具で作った大きなZIP): 終端の直前にある位置情報から読む
+    const locPos = tail.byteOffset + p - 20;
+    if (p < 20) throw new Error('ZIPの終端が壊れています');
+    const loc = new DataView(tail.buffer, locPos, 20);
+    if (loc.getUint32(0, true) !== 0x07064b50) throw new Error('ZIPの終端が壊れています');
+    const z64off = Number(loc.getBigUint64(8, true));
+    const z64 = new DataView(await file.slice(z64off, z64off + 56).arrayBuffer());
+    if (z64.byteLength < 56 || z64.getUint32(0, true) !== 0x06064b50) throw new Error('ZIPの終端が壊れています');
+    count = Number(z64.getBigUint64(32, true)); cdSize = Number(z64.getBigUint64(40, true)); cdOff = Number(z64.getBigUint64(48, true));
+  }
   const cd = new DataView(await file.slice(cdOff, cdOff + cdSize).arrayBuffer());
   const entries = new Map<string, ZipEntry>(); let q = 0;
   const dec = new TextDecoder();
   for (let k = 0; k < count; k++) {
     if (cd.getUint32(q, true) !== 0x02014b50) throw new Error('ZIPの目次が壊れています');
-    const method = cd.getUint16(q + 10, true), crc = cd.getUint32(q + 16, true), csize = cd.getUint32(q + 20, true), size = cd.getUint32(q + 24, true);
-    const nl = cd.getUint16(q + 28, true), el = cd.getUint16(q + 30, true), cl = cd.getUint16(q + 32, true), off = cd.getUint32(q + 42, true);
+    const method = cd.getUint16(q + 10, true), crc = cd.getUint32(q + 16, true);
+    let csize = cd.getUint32(q + 20, true), size = cd.getUint32(q + 24, true);
+    const nl = cd.getUint16(q + 28, true), el = cd.getUint16(q + 30, true), cl = cd.getUint16(q + 32, true);
+    let off = cd.getUint32(q + 42, true);
+    if (size === 0xFFFFFFFF || csize === 0xFFFFFFFF || off === 0xFFFFFFFF) {
+      // ZIP64 の追加情報(ID 0x0001)から、本当の大きさ・位置を読む
+      for (let x = q + 46 + nl, xe = x + el; x + 4 <= xe;) {
+        const id = cd.getUint16(x, true), len = cd.getUint16(x + 2, true);
+        if (id === 0x0001) {
+          let y = x + 4;
+          if (size === 0xFFFFFFFF) { size = Number(cd.getBigUint64(y, true)); y += 8; }
+          if (csize === 0xFFFFFFFF) { csize = Number(cd.getBigUint64(y, true)); y += 8; }
+          if (off === 0xFFFFFFFF) { off = Number(cd.getBigUint64(y, true)); }
+          break;
+        }
+        x += 4 + len;
+      }
+    }
     const name = dec.decode(new Uint8Array(cd.buffer, cd.byteOffset + q + 46, nl));
     entries.set(name, { name, size, csize, method, offset: off, crc });
     q += 46 + nl + el + cl;
@@ -29,7 +55,7 @@ export async function openZip(file: Blob): Promise<ZipReader> {
 }
 async function dataStart(z: ZipReader, e: ZipEntry): Promise<number> {
   const lh = new DataView(await z.file.slice(e.offset, e.offset + 30).arrayBuffer());
-  if (lh.getUint32(0, true) !== 0x04034b50) throw new Error(`${e.name}: ヘッダーが壊れています`);
+  if (lh.byteLength < 30 || lh.getUint32(0, true) !== 0x04034b50) throw new Error(`${e.name}: ZIPの中身が壊れています(ZIPが最後まで保存されていない可能性があります)`);
   return e.offset + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
 }
 /** 中身(無圧縮ならコピーせずに切り出す) */

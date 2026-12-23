@@ -48,7 +48,7 @@ export async function makeForm13(d: LoadedData, tpl: File, onProgress?: (msg: st
       if (!fs.length && !f.plan) continue;
       onProgress?.(`${b.name} ${f.name}`);
       let plan: Section13['pages'][number]['plan'];
-      if (f.plan) { const blob = await d.blob(`plans/${f.id}.jpg`); if (blob) plan = { bytes: new Uint8Array(await blob.arrayBuffer()), ext: 'jpeg', width: f.plan.width, height: f.plan.height }; }
+      if (f.plan) { const blob = await d.plan(f.id); if (blob) plan = { bytes: new Uint8Array(await blob.arrayBuffer()), ext: 'jpeg', width: f.plan.width, height: f.plan.height }; }
       pages.push({
         title: b.isExterior ? `＊ ${main?.name ?? ''}\u3000外構` : `＊ ${b.name}\u3000${f.name}`,
         floorLabel: `（${b.isExterior ? '外構' : f.name}）`, plan,
@@ -82,7 +82,7 @@ export async function makeForm14(d: LoadedData, tpl: File, opts: { photoSide?: n
     }
     onProgress?.(`写真 ${n.label}`, i++, target.length);
     const ph = p.photos.find(x => x.id === n.photoId)!;
-    const src = await d.blob(`photos/${ph.id}.jpg`);
+    const src = await d.photo(ph.id);
     let image: Section14['records'][number]['image'];
     if (src) { const r = await resizeJpeg(src, side, 0.8); image = { bytes: new Uint8Array(await r.blob.arrayBuffer()), ext: 'jpeg', width: r.width, height: r.height }; }
     secMap.get(key)!.records.push({

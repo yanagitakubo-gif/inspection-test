@@ -169,8 +169,8 @@ export function SelfTest() {
       await step('ZIPの中身の照合', async () => {
         const d = await loadDataZips(parts.map(x => new File([x.blob], x.name, { type: 'application/zip' })));
         let same = 0; const p = getProject()!;
-        for (const ph of p.photos) { const b = await d.blob(`photos/${ph.id}.jpg`); if (b && await sha256(new Uint8Array(await b.arrayBuffer())) === ph.zipSha) same++; }
-        const plan = await d.blob(`plans/${flid}.jpg`);
+        for (const ph of p.photos) { const b = await d.photo(ph.id); if (b && await sha256(new Uint8Array(await b.arrayBuffer())) === ph.zipSha) same++; }
+        const plan = await d.plan(flid);
         const ok = !d.missing.length && same === p.photos.length && !!plan && d.project.findings.length === 1;
         return { ok, detail: `足りないファイル ${d.missing.length}・写真の一致 ${same}/${p.photos.length}・図面 ${plan ? 'あり' : 'なし'}` };
       });

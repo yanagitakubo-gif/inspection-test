@@ -42,6 +42,8 @@ export interface AppProject {
   updatedAt: string;
   /** 最後にPCへ渡すファイルを作った日時 */
   lastExportAt?: string;
+  /** 最後にZIPを「ファイル」などへ保存(共有・ダウンロード)した日時 */
+  lastBackupAt?: string;
 }
 export interface ProjectSummary { id: string; name: string; year: string; updatedAt: string; }
 

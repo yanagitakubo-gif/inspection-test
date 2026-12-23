@@ -173,3 +173,4 @@ ul.selftest li.ng b { color: #c62828; }
 
 .modal .row.end.sticky { position: sticky; bottom: -12px; background: #fff; padding: 10px 0; margin-bottom: -12px; border-top: 1px solid var(--line); }
 .steps .step .opt { font-weight: normal; font-size: 14px; color: #6b7480; margin-left: 6px; }
+.notice.backup { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; background: #e8f1fb; color: #173f6e; border: 1px solid #b9d3f0; }

@@ -56,6 +56,17 @@ function StorageAlarm() {
   return <div class="notice ng"><b>この画面では写真や記録を保存できません。</b> プライベートブラウズを使っていないか、iPadの空き容量が足りているかを確かめてください。ホーム画面に追加したアプリから開くと直ることがあります。</div>;
 }
 
+/** その日の記録を、まだ「ファイル」に保存していないときに知らせる */
+function BackupReminder({ p }: { p: AppProject }) {
+  const changed = !p.lastBackupAt || p.updatedAt > p.lastBackupAt;
+  const today = !!p.lastBackupAt && new Date(p.lastBackupAt).toDateString() === new Date().toDateString();
+  if (!p.findings.length || !changed || today) return null;
+  return <div class="notice backup">
+    <span><b>{p.lastBackupAt ? '今日の記録' : '記録'}が、まだ「ファイル」に保存されていません。</b> 調査が終わったら、バックアップして「ファイル」アプリに保存してください。</span>
+    <button class="small" onClick={() => go('data')}>バックアップする</button>
+  </div>;
+}
+
 /** Safari のまま使っていると、しばらく開かないとデータが消されることがある */
 function InstallBanner() {
   const [hide, setHide] = useState(() => { try { return sessionStorage.getItem('hide-install') === '1'; } catch { return false; } });
@@ -96,12 +107,13 @@ function Home() {
   const inspOk = !!p.inspectors[0]?.name.trim();
   const setupOk = blds.length > 0 && floors.length > 0 && inspOk;
   const open = useMemo(() => openChecks(p), [v]);
-  const changed = !p.lastExportAt || p.updatedAt > p.lastExportAt;
+  const changed = !p.lastBackupAt || p.updatedAt > p.lastBackupAt;
   return <div class="page">
     <Header title={<span>{p.year} {p.name}</span>} right={<button class="ghost" onClick={() => go('projects')}>調査を切り替え</button>} />
     <main class="home narrow">
       <StorageAlarm />
       <InstallBanner />
+      <BackupReminder p={p} />
       <button class="tile primary wide" disabled={!floors.length} onClick={() => go('survey')}><b>調査する</b><span>{floors.length ? `記録 ${p.findings.length}件・写真 ${p.photos.length}枚` : '先に「設定」で建物と階を登録します'}</span></button>
       <section class="card steps">
         <h3>すすめ方</h3>
@@ -115,8 +127,8 @@ function Home() {
           status={`記録 ${p.findings.length}件・写真 ${p.photos.length}枚`} />
         <Step n={5} title="項目チェックリスト" done={blds.length > 0 && open === 0} onClick={() => go('check', blds[0]?.id ?? '')}
           status={blds.length ? (open ? `未調査 ${open}項目(指摘がない項目は「問題なし」か「対象外」に)` : 'すべて済み') : '-'} />
-        <Step n={6} title="PCへ渡す(ZIPに書き出す)" done={!!p.lastExportAt && !changed} onClick={() => go('data')}
-          status={p.lastExportAt ? `${timeAgo(p.lastExportAt)}に書き出し${changed ? '・その後に変更あり' : ''}` : 'まだ書き出していません'} />
+        <Step n={6} title="バックアップ・PCへ渡す(ZIPを「ファイル」に保存)" done={!!p.lastBackupAt && !changed} onClick={() => go('data')}
+          status={p.lastBackupAt ? `${timeAgo(p.lastBackupAt)}に保存${changed ? '・その後に変更あり' : ''}` : 'まだ保存していません(毎日の終わりに保存)'} />
         <Step n={7} title="報告書を作る(PCのEdgeで)" done={false} onClick={() => go('output')}
           status="ZIPと様式のExcelを選ぶと作れます" />
       </section>

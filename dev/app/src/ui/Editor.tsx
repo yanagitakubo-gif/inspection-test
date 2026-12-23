@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { Header, go, Img, Modal, JUDGE_INFO, MEASURE_BY_JUDGE, PARTS, Progress, Badge, toast } from './common';
+import { Header, go, Img, Modal, JUDGE_INFO, MEASURE_BY_JUDGE, PARTS, Progress, Badge, toast, friendlyError } from './common';
 import { getPrevious, mutate, useStore, useVersion } from '../store/state';
 import { assignDisplayNumbers, assignPhotoNumbers } from '../../../src/numbering';
 import { ITEM_MASTER, MAJOR_TITLES, type ItemMasterEx } from '../../../src/master';
@@ -70,7 +70,7 @@ export function Editor({ findingId }: { findingId: string }) {
     setBusy(null);
     if (r.added.length) toast(`写真を${r.added.length}枚保存しました`);
     if (r.duplicates.length) toast(`同じ写真がすでにあるため${r.duplicates.length}枚は入れていません`, 'warn');
-    if (r.failed.length) toast(`取り込めなかった写真があります: ${r.failed.join('、')}`, 'warn');
+    if (r.failed.length) toast(`取り込めなかった写真が${r.failed.length}枚あります: ${friendlyError(r.error)}`, 'warn');
   };
   const setJudge = (j: Judgment) => upd(x => {
     const wasDefault = !x.measure || Object.values(MEASURE_BY_JUDGE).includes(x.measure);
